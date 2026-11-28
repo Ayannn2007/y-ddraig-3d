@@ -536,7 +536,7 @@ export function createDragonController(rig, breathFx, materials, audio, worldEnv
   }
 
   function update(rawDt) {
-    const dt = clamp(rawDt || 0.016, 0.0005, 0.05);
+    const dt = clamp(rawDt || 0.016, 0.0005, 0.066);
 
     updateTimers(dt);
     const horizSpeed = updateLocomotion(dt);

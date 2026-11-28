@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LOG_CATEGORIES } from './worldLogger.js';
 import { BREATH_FLAME_REACH } from './breathFx.js';
+import { buildWraithGeometry } from './wraithGeometry.js';
 
 /**
  * "Hollow Night": a short survival game on top of the dragon studio.
@@ -12,7 +13,7 @@ import { BREATH_FLAME_REACH } from './breathFx.js';
 export const TOTAL_WAVES = 6;
 export const MAX_WRAITHS = 32;
 export const EGG_X = 0;
-export const EGG_Z = -3.0;
+export const EGG_Z = 3.0; // in front of the spawn yaw (0 = +z) so a new player sees the egg
 // Flame cone reach is the real plasma stream length from breathFx (no terrain-independent fallback needed).
 export const BREATH_RANGE = BREATH_FLAME_REACH;
 export const BREATH_COS_HALF = Math.cos((20 * Math.PI) / 180);
@@ -22,7 +23,7 @@ const SPAWN_R_MAX = 37;
 const EGG_LATCH_DIST = 1.2;
 const STALKER_HIT_DIST = 1.3;
 const STALKER_HIT_HEIGHT = 2.6; // a dragon flying higher than this above a stalker is out of its reach
-const DRAIN_PER_LATCH = 9;
+const DRAIN_PER_LATCH = 3.5; // 9 lost wave 1 in ~5 s per two latched wraiths (playtest 2026-11-28)
 const STALKER_DRAIN = 6;
 const BREATH_DPS = 1.6;
 const ROAR_RADIUS = 6.5;
@@ -77,43 +78,6 @@ export function isInBreathCone(origin, dir, point, range, cosHalf) {
 export function comboScore(combo) {
   const c = Math.max(1, Math.min(COMBO_CAP, Math.floor(combo) || 1));
   return KILL_SCORE * c;
-}
-
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/** Open cone with a ragged, seeded hem (deterministic: the seam vertices share their jitter). */
-function buildWraithGeometry() {
-  const radial = 7;
-  const geo = new THREE.ConeGeometry(0.42, 1.6, radial, 4, true);
-  const rnd = mulberry32(0xd1a6);
-  const dy = [];
-  const dr = [];
-  for (let i = 0; i < radial; i++) {
-    dy.push((rnd() - 0.5) * 0.46);
-    dr.push(1 + (rnd() - 0.5) * 0.5);
-  }
-  const pos = geo.attributes.position;
-  const stride = radial + 1;
-  for (let v = 0; v < pos.count; v++) {
-    const ring = Math.floor(v / stride);
-    if (ring < 3) continue; // only the lowest two rings are ragged
-    const k = (v % stride) % radial;
-    const w = ring === 4 ? 1 : 0.35;
-    pos.setY(v, pos.getY(v) + dy[k] * w);
-    pos.setX(v, pos.getX(v) * (1 + (dr[k] - 1) * w));
-    pos.setZ(v, pos.getZ(v) * (1 + (dr[k] - 1) * w));
-  }
-  geo.computeVertexNormals();
-  return geo;
 }
 
 // ---- module-scope scratch (never allocate inside update paths) ----
@@ -389,6 +353,7 @@ export function createHollowNightGame({ scene, camera, renderer, controller, rig
       return;
     }
     state.roarCd = ROAR_COOLDOWN;
+    state.roarReady = false;
     let hit = 0;
     for (let i = 0; i < MAX_WRAITHS; i++) {
       if (!active[i]) continue;

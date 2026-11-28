@@ -67,7 +67,8 @@ export function createDragonHud(container, config) {
   container.appendChild(telemetry);
 
   // Collapsible right control drawer (starts collapsed on narrow mobile screens to clear touch pad)
-  const isCompactViewport = typeof window !== 'undefined' && window.innerWidth <= 720;
+  const isCompactViewport =
+    typeof window !== 'undefined' && (window.innerWidth <= 720 || window.matchMedia('(pointer: coarse)').matches);
   const drawer = el('aside', { className: 'hud-drawer hud-card' + (isCompactViewport ? ' is-collapsed' : '') });
   const drawerHeader = el('div', { className: 'hud-drawer-header' });
   drawerHeader.appendChild(el('span', { className: 'hud-drawer-heading', text: 'Forge & Flight Studio' }));
@@ -402,9 +403,9 @@ export function createDragonHud(container, config) {
     if (cb.onVirtualControl) cb.onVirtualControl('down', down);
   });
 
-  const tFly = el('button', { className: 'hud-touch-btn', type: 'button', text: 'FLY' });
+  const tFly = el('button', { className: 'hud-touch-btn is-fly', type: 'button', text: 'FLY' });
   tFly.addEventListener('click', () => cb.onAction && cb.onAction('toggleFlight'));
-  const tRoar = el('button', { className: 'hud-touch-btn', type: 'button', text: 'ROAR' });
+  const tRoar = el('button', { className: 'hud-touch-btn is-roar', type: 'button', text: 'ROAR' });
   tRoar.addEventListener('click', () => cb.onAction && cb.onAction('roar'));
 
   touchBtns.appendChild(tClimb);

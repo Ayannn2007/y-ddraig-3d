@@ -11,8 +11,17 @@ import {
   updateFurnaceAndEyes,
 } from '../src/dragon/materials.js';
 import { createDragonRig } from '../src/dragon/dragonRig.js';
-import { createBreathEffect } from '../src/dragon/breathFx.js';
-import { createDragonController } from '../src/dragon/dragonController.js';
+import { createBreathEffect, BREATH_FLAME_REACH } from '../src/dragon/breathFx.js';
+import { createDragonController, arenaEdgeBrake, colliderBlocks } from '../src/dragon/dragonController.js';
+import {
+  createHollowNightGame,
+  waveSpec,
+  comboScore,
+  isInBreathCone,
+  BREATH_RANGE,
+  BREATH_COS_HALF,
+  MAX_WRAITHS,
+} from '../src/dragon/game.js';
 import { QUALITY_MODES, SharpnessShader } from '../src/dragon/renderer.js';
 import { createDragonAudio } from '../src/dragon/audio.js';
 import { loadBlenderAttachments } from '../src/dragon/blenderLoader.js';
@@ -784,6 +793,254 @@ await runCheck('13. World Logger telemetry ring buffer, zero-NaN sanitization & 
   fx.dispose();
   rig.dispose();
   mats.dispose();
+});
+
+await runCheck('14. Hollow Night game: waves, breath cone, combo, full game loop, restore, zero-alloc + defects D4/D7/D8/D13/D14', () => {
+  // --- pure helpers ---
+  const counts = [1, 2, 3, 4, 5, 6].map((n) => waveSpec(n).count);
+  assert.deepEqual(counts, [8, 11, 14, 17, 20, 23], 'waveSpec counts');
+  for (let n = 1; n <= 14; n++) assert.ok(waveSpec(n).interval >= 0.55 - 1e-9, `interval floor at wave ${n}`);
+  assert.equal(waveSpec(2).stalkerFraction, 0);
+  assert.ok(Math.abs(waveSpec(3).stalkerFraction - 0.25) < 1e-9 && Math.abs(waveSpec(4).stalkerFraction - 0.3) < 1e-9);
+  assert.deepEqual([1, 2, 3, 4, 5, 9, 0, NaN].map(comboScore), [100, 200, 300, 400, 500, 500, 100, 100], 'combo score caps at x5');
+
+  const o = { x: 0, y: 1, z: 0 };
+  const d = { x: 0, y: 0, z: 1 };
+  const at = (x, y, z) => ({ x, y, z });
+  assert.ok(isInBreathCone(o, d, at(0, 1, 3), BREATH_RANGE, BREATH_COS_HALF), 'in front');
+  assert.ok(!isInBreathCone(o, d, at(0, 1, -3), BREATH_RANGE, BREATH_COS_HALF), 'behind the dragon must not burn');
+  assert.ok(!isInBreathCone(o, d, at(3, 1, 3), BREATH_RANGE, BREATH_COS_HALF), '45 degrees off is outside');
+  assert.ok(isInBreathCone(o, d, at(0.5, 1, 3), BREATH_RANGE, BREATH_COS_HALF), '9.5 degrees off is inside');
+  assert.ok(!isInBreathCone(o, d, at(0, 1, BREATH_RANGE + 0.5), BREATH_RANGE, BREATH_COS_HALF), 'beyond reach');
+  assert.ok(!isInBreathCone(o, { x: 0, y: 0, z: 0 }, at(0, 1, 3), BREATH_RANGE, BREATH_COS_HALF), 'zero-length dir is safe');
+  assert.ok(isInBreathCone(o, { x: 0, y: 0, z: 4 }, at(0, 1, 3), BREATH_RANGE, BREATH_COS_HALF), 'unnormalised dir works');
+  assert.equal(BREATH_RANGE, BREATH_FLAME_REACH, 'range comes from the real flame stream length');
+
+  // --- full game loop with stubs ---
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2('#1b2638', 0.0115);
+  const camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.04, 180);
+  camera.updateMatrixWorld();
+  const renderer = { toneMappingExposure: 1.05, compile() {} };
+  const calls = { heartbeat: [], shriek: 0, whisper: 0, thunder: 0, dust: 0, shock: 0 };
+  const audio = {
+    setHeartbeat: (v) => calls.heartbeat.push(v),
+    triggerShriek: () => { calls.shriek += 1; },
+    triggerWhisper: () => { calls.whisper += 1; },
+    triggerThunder: () => { calls.thunder += 1; },
+  };
+  const env = {
+    getTerrainHeight: () => 0,
+    spawnDustBurst: () => { calls.dust += 1; },
+    spawnShockwave: () => { calls.shock += 1; },
+  };
+  const dragonState = {
+    position: new THREE.Vector3(0, 0, 14),
+    isRoaring: false,
+    breathStage: 'idle',
+    cameraShake: 0,
+  };
+  let rayMode = 'none';
+  let gameRef = null;
+  const controller = {
+    state: dragonState,
+    getBreathRay(outO, outD) {
+      outD.set(0, 0, 1);
+      if (rayMode !== 'hunt') return outO.set(0, 0, 0);
+      // test helper: aim the flame straight at the first live wraith from 1 m away
+      const arr = gameRef.bodies.instanceMatrix.array;
+      for (let i = 0; i < MAX_WRAITHS; i++) {
+        const b = i * 16;
+        if (Math.abs(arr[b]) + Math.abs(arr[b + 1]) + Math.abs(arr[b + 2]) > 0.1) {
+          return outO.set(arr[b + 12], arr[b + 13], arr[b + 14] - 1);
+        }
+      }
+      return outO.set(0, 0, 0);
+    },
+  };
+  const logger = createWorldLogger({ maxEntries: 500 });
+  const hudCalls = { banners: [], ends: [], floats: 0, dread: 0 };
+  const hud = {
+    banner: (t) => hudCalls.banners.push(t),
+    showEnd: (r) => hudCalls.ends.push(r),
+    floatScore: () => { hudCalls.floats += 1; },
+    setDread: () => { hudCalls.dread += 1; },
+  };
+  const game = createHollowNightGame({ scene, camera, renderer, controller, rig: null, env, audio, logger, hud });
+  gameRef = game;
+  assert.equal(game.group.visible, false, 'game hidden until started');
+  assert.equal(game.bodies.count, MAX_WRAITHS, 'bodies are one InstancedMesh');
+  assert.equal(game.eyes.count, MAX_WRAITHS * 2, 'eyes are one InstancedMesh (2 per wraith)');
+
+  const assertMatricesFinite = (label) => {
+    for (const m of [game.bodies.instanceMatrix.array, game.eyes.instanceMatrix.array]) {
+      for (let i = 0; i < m.length; i++) assert.ok(Number.isFinite(m[i]), `NaN in instance matrix (${label})`);
+    }
+  };
+
+  game.start();
+  assert.equal(game.getState().phase, 'calm');
+  assert.ok(Math.abs(scene.fog.density - 0.026) < 1e-9, 'fog set to 0.026 on start');
+  game.update(NaN, 0);
+  game.update(-1, 0);
+  game.update(0, 0);
+  for (let i = 0; i < 80; i++) game.update(0.05, i * 0.05);
+  assert.equal(game.getState().phase, 'wave', 'wave 1 starts after the calm');
+  assert.equal(game.getState().wave, 1);
+  assert.ok(game.getState().active > 0, 'wraiths spawned');
+  assert.ok(hudCalls.banners[0].includes('Wave 1/6'), 'wave banner');
+  assertMatricesFinite('wave 1 start');
+
+  // roar: cooldown and readiness
+  game.onRoar();
+  assert.ok(game.getState().roarCd > 6.9 && !game.getState().roarReady, 'roar cooldown starts at 7 s');
+  game.onRoar();
+  assert.ok(game.getState().roarCd > 6.9, 'roar during cooldown does nothing');
+
+  // pause: nothing moves
+  const snap = Float32Array.from(game.bodies.instanceMatrix.array);
+  game.pause();
+  for (let i = 0; i < 40; i++) game.update(0.05, 0);
+  assert.deepEqual(Array.from(game.bodies.instanceMatrix.array), Array.from(snap), 'no wraith movement while paused');
+  game.resume();
+
+  // let the Hollow reach the egg (dragon idle, far away): the egg must shatter
+  let steps = 0;
+  while (game.getState().phase !== 'lost' && steps < 4000) {
+    game.update(0.05, steps * 0.05);
+    if (steps % 100 === 0) assertMatricesFinite(`loss run step ${steps}`);
+    steps += 1;
+  }
+  assert.equal(game.getState().phase, 'lost', 'warmth 0 ends the game');
+  assert.ok(game.getState().warmth <= 0 && hudCalls.ends.length === 1 && hudCalls.ends[0].won === false);
+  assert.ok(calls.shock >= 1 && calls.shriek >= 1, 'egg shatter plays shockwave and shriek');
+  assert.equal(game.getState().active, 0, 'pool cleared on loss');
+  assert.ok(logger.getEntries('GAME').some((e) => e.event === 'game.over'), 'game.over logged');
+  assert.ok(logger.getEntries('GAME').some((e) => e.event === 'egg.damage'), 'egg.damage logged');
+  assert.ok(logger.getEntries('GAME').filter((e) => e.event === 'egg.damage').length < 60, 'egg.damage throttled');
+
+  // play again resets everything
+  game.start();
+  assert.equal(game.getState().warmth, 100);
+  assert.equal(game.getState().score, 0);
+  assert.equal(game.getState().wave, 0);
+  assert.equal(game.getState().active, 0);
+  assert.ok(Math.abs(scene.fog.density - 0.026) < 1e-9 && renderer.toneMappingExposure === 1.05, 'fog + exposure reset on replay');
+
+  // win: flame hunts every wraith, dragon parked high so stalkers cannot touch it
+  dragonState.position.set(0, 60, 14);
+  dragonState.breathStage = 'stream';
+  rayMode = 'hunt';
+  steps = 0;
+  while (game.getState().phase !== 'won' && steps < 20000) {
+    game.update(0.05, steps * 0.05);
+    if (steps % 250 === 0) assertMatricesFinite(`win run step ${steps}`);
+    steps += 1;
+  }
+  assert.equal(game.getState().phase, 'won', `all 6 waves cleared -> dawn (phase ${game.getState().phase}, wave ${game.getState().wave})`);
+  assert.equal(game.getState().wave, 6);
+  assert.ok(game.getState().score >= 100 * counts.reduce((a, b) => a + b, 0), 'every wraith killed scored at least 100');
+  assert.equal(game.getState().finalScore, game.getState().score + 2000, 'final = kills + round(warmth) * 20');
+  assert.ok(hudCalls.ends.at(-1).won === true && hudCalls.floats > 0);
+  assert.ok(scene.fog.density < 0.026, 'fog thinned at dawn');
+  assert.ok(renderer.toneMappingExposure > 1.05, 'exposure raised at dawn');
+  assert.ok(logger.getEntries('GAME').some((e) => e.event === 'scare.lightning'), 'lightning fired during the run');
+  assert.ok(calls.thunder >= 1, 'thunder played');
+  const waveStarts = logger.getEntries('GAME').filter((e) => e.event === 'wave.start').map((e) => e.data.wave);
+  assert.ok([1, 2, 3, 4, 5, 6].every((w) => waveStarts.includes(w)), 'wave.start logged for waves 1..6');
+  assert.ok(logger.getEntries('GAME').some((e) => e.event === 'game.dawn'), 'game.dawn logged');
+  assert.ok(logger.getEntries('GAME').some((e) => e.event === 'wraith.kill' && e.data.combo >= 1), 'wraith.kill logged with combo');
+
+  // Studio after a game: everything restored
+  game.stop();
+  assert.ok(Math.abs(scene.fog.density - 0.0115) < 1e-12, 'fog density restored exactly');
+  assert.equal(renderer.toneMappingExposure, 1.05, 'exposure restored exactly');
+  assert.equal(game.group.visible, false, 'wraiths and egg hidden');
+  assert.equal(game.eggLight.intensity, 0, 'egg light off');
+  assert.equal(calls.heartbeat.at(-1), 0, 'heartbeat silent');
+  game.dispose();
+  assert.equal(scene.children.filter((c) => c.name === 'hollowNight').length, 0, 'dispose removes the game group');
+
+  // zero-allocation guard on the per-frame source region (no `new`, no arrow closures)
+  const gameSrc = fs.readFileSync(path.join(ROOT, 'src/dragon/game.js'), 'utf8');
+  const hot = gameSrc.slice(gameSrc.indexOf('function writeEye'), gameSrc.indexOf('function start()'));
+  assert.ok(hot.length > 3000, 'hot region found');
+  assert.ok(!/\bnew\s+[A-Z]/.test(hot), 'no `new` inside the update paths');
+  assert.ok(!/=>/.test(hot), 'no closures created inside the update paths');
+
+  // --- defects ---
+  // D7: pillar colliders carry a height and are respected above the old 2.2 m cutoff
+  const envScene = new THREE.Scene();
+  const realEnv = createDarkFantasyEnvironment(null, envScene);
+  assert.ok(realEnv.colliders.every((c) => typeof c.height === 'number' && c.height > 0), 'every collider has a height');
+  realEnv.dispose();
+  const tall = { x: 0, z: 0, radius: 1, baseY: 0, height: 4 };
+  const low = { x: 0, z: 0, radius: 1, baseY: 0, height: 1 };
+  assert.ok(colliderBlocks(tall, 2.6, 0) && !colliderBlocks(low, 2.6, 0), 'cruise height 2.6 m hits a 4 m pillar but clears a 1 m rock');
+  const mats = createDragonMaterials(null, 'damascusGunmetal');
+  const rig = createDragonRig(mats);
+  const fx = createBreathEffect(new THREE.Scene());
+  const stubEnv = { getTerrainHeight: () => 0, colliders: [tall] };
+  const c1 = createDragonController(rig, fx, mats, null, stubEnv);
+  c1.state.mode = 'flight';
+  c1.state.position.set(0.2, 2.6, 0);
+  c1.update(0.016);
+  assert.ok(Math.hypot(c1.state.position.x, c1.state.position.z) >= 1.7, 'flying dragon at 2.6 m is pushed out of a tall pillar');
+  const c2 = createDragonController(rig, fx, mats, null, { getTerrainHeight: () => 0, colliders: [low] });
+  c2.state.mode = 'flight';
+  c2.state.position.set(0.2, 2.6, 0);
+  c2.update(0.016);
+  assert.ok(Math.hypot(c2.state.position.x, c2.state.position.z) < 1.0, 'and flies over a low rock');
+
+  // D8: arena rim brake is dt-scaled and capped at 1
+  assert.ok(arenaEdgeBrake(1, 1) <= 1 && arenaEdgeBrake(5, 10) <= 1, 'brake never exceeds 1');
+  assert.ok(Math.abs(arenaEdgeBrake(0.5, 0.032) - 2 * arenaEdgeBrake(0.5, 0.016)) < 1e-9, 'brake scales with dt');
+  assert.ok(arenaEdgeBrake(1, 0.0166) < 0.5 && arenaEdgeBrake(0.5, 0) === 0);
+
+  // D13 / D14: virtual breath release clears the latch; blur clears every input
+  c1.setVirtualControl('breath', true);
+  assert.ok(c1.state.breathTimer > 1, 'virtual breath arms the 1.8 s timer');
+  c1.setVirtualControl('breath', false);
+  assert.equal(c1.state.breathTimer, 0, 'release clears the breath latch');
+  c1.setKey('KeyW', true);
+  c1.setVirtualControl('up', true);
+  c1.setPointerBreath(true);
+  c1.releaseAllInputs();
+  assert.ok(Object.values(c1.state.input).every((v) => v === false), 'releaseAllInputs clears keys and virtual buttons');
+  const ray = { o: new THREE.Vector3(), d: new THREE.Vector3() };
+  c1.update(0.016);
+  c1.getBreathRay(ray.o, ray.d);
+  assertVec3Finite(ray.o, 'breath origin');
+  assert.ok(Math.abs(ray.d.length() - 1) < 1e-3, 'breath dir is a unit vector');
+  fx.dispose();
+  rig.dispose();
+  mats.dispose();
+
+  // D4: scaler steps back up after 5 s above 55 fps, but not again after a quick relapse
+  const tiers = [];
+  const sc = createAdaptiveQualityScaler({ onApplyTier: (cfg) => tiers.push(cfg.id) });
+  sc.setTier(1);
+  for (let i = 0; i < 400; i++) sc.update(0.016, 60);
+  assert.equal(sc.getTier().id, 'HIGH', 'good fps for 5+ s steps the tier back up');
+  for (let i = 0; i < 260; i++) sc.update(0.016, 20);
+  assert.equal(sc.getTier().id, 'MEDIUM', 'relapse steps down again');
+  for (let i = 0; i < 900; i++) sc.update(0.016, 60);
+  assert.equal(sc.getTier().id, 'MEDIUM', 'no more step-ups after a relapse (hysteresis lock)');
+
+  // Misc: logger category, audio API, static wiring for the phone fixes
+  assert.equal(LOG_CATEGORIES.GAME, 'GAME');
+  const silentAudio = createDragonAudio();
+  for (const fn of ['setHeartbeat', 'triggerShriek', 'triggerWhisper', 'triggerThunder']) {
+    assert.equal(typeof silentAudio[fn], 'function', `audio.${fn} exists`);
+  }
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(html.includes('viewport-fit=cover') && html.includes('maximum-scale=1'), 'viewport meta');
+  const css = fs.readFileSync(path.join(ROOT, 'src/css/dragon.css'), 'utf8');
+  assert.ok(css.includes('100dvh') && css.includes('env(safe-area-inset-bottom)'), 'dvh + safe-area insets');
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src/dragon/main.js'), 'utf8');
+  assert.ok(mainSrc.includes('Math.min(0.066') && mainSrc.includes('could not start 3D graphics'), 'dt clamp 0.066 + boot error panel');
+  assert.ok(mainSrc.includes('breathPointerId') && mainSrc.includes('if (isCoarse) return;'), 'pointer-id tracking + no canvas flame on touch');
+  logger.dispose();
 });
 
 const passed = results.filter((r) => r.ok).length;

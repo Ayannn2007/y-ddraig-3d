@@ -30,6 +30,7 @@ body,
   width: 100%;
   max-width: 100%;
   height: 100vh;
+  height: 100dvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -38,6 +39,8 @@ body,
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #dragon-app {
@@ -181,6 +184,7 @@ body,
   right: 16px;
   width: 300px;
   max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -641,7 +645,9 @@ body,
 .hud-touch-overlay {
   display: none;
   position: fixed;
-  inset: auto 16px 20px 16px;
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(20px, calc(env(safe-area-inset-bottom) + 8px));
   justify-content: space-between;
   align-items: flex-end;
   pointer-events: none;
@@ -673,12 +679,21 @@ body,
   pointer-events: none;
 }
 
+/* 3 x 2 grid: CLIMB / DIVE on top, ROAR / FLY / FLAME underneath. Nothing overlaps the joystick or the top game HUD. */
 .hud-touch-actions {
   pointer-events: auto;
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, auto);
   gap: 10px;
-  align-items: flex-end;
+  justify-items: end;
+  align-items: end;
 }
+
+.hud-touch-btn.is-climb { grid-column: 2; grid-row: 1; }
+.hud-touch-btn.is-dive { grid-column: 3; grid-row: 1; }
+.hud-touch-btn.is-roar { grid-column: 1; grid-row: 2; }
+.hud-touch-btn.is-fly { grid-column: 2; grid-row: 2; }
+.hud-touch-btn.is-flame { grid-column: 3; grid-row: 2; }
 
 .hud-touch-btn {
   width: 58px;
@@ -819,4 +834,378 @@ body,
 .hud-log-data {
   color: var(--text-secondary);
   word-break: break-all;
+}
+
+/* ------------------------------------------------------------------ */
+/* Phone polish                                                        */
+/* ------------------------------------------------------------------ */
+@media (pointer: coarse) {
+  .hud-keybinds,
+  .hud-reticle {
+    display: none !important;
+  }
+}
+
+@media (max-width: 380px) {
+  .hud-touch-btn { width: 54px; height: 54px; }
+  .hud-touch-btn.is-flame { width: 66px; height: 66px; }
+  .hud-touch-joystick { width: 100px; height: 100px; }
+}
+
+@media (max-width: 720px) {
+  .hud-drawer {
+    bottom: max(16px, env(safe-area-inset-bottom));
+  }
+
+  /* Sit above the 3 x 2 touch cluster instead of under it. */
+  .hud-drawer.is-collapsed {
+    bottom: calc(max(20px, env(safe-area-inset-bottom) + 8px) + 156px);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Loader failure panel                                                */
+/* ------------------------------------------------------------------ */
+#dragon-loader.is-error {
+  text-transform: none;
+  letter-spacing: 0.02em;
+  text-align: center;
+  padding: 24px;
+}
+
+#dragon-loader.is-error strong {
+  font-size: 16px;
+  color: #ffb4a0;
+}
+
+#dragon-loader.is-error code {
+  max-width: min(92vw, 560px);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ------------------------------------------------------------------ */
+/* Hollow Night game layer                                             */
+/* ------------------------------------------------------------------ */
+:root {
+  --gh-blood: #b3121f;
+  --gh-ember: #ff7a2e;
+  --gh-bone: #efe6d8;
+}
+
+/* In a game the studio chrome goes away; the compact game HUD takes over. */
+body.is-game .hud-drawer,
+body.is-game .hud-keybinds,
+body.is-game .hud-telemetry,
+body.is-game .hud-restore-btn {
+  display: none !important;
+}
+
+body.is-game .hud-log-drawer {
+  top: calc(max(8px, env(safe-area-inset-top)) + 76px);
+  bottom: auto;
+  left: max(8px, env(safe-area-inset-left));
+  width: min(640px, calc(100% - 16px));
+  max-height: min(310px, calc(100dvh - 96px));
+}
+
+/* display: contents so the children's z-indexes compete in the page stacking context (a fixed root would trap them). */
+.gh-root {
+  display: contents;
+  font-family: var(--font-sans);
+}
+
+.gh-dread {
+  position: fixed;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 42%, rgba(150, 0, 12, 0.85) 100%);
+}
+
+.gh-fade {
+  position: fixed;
+  inset: 0;
+  z-index: 26;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 50%, rgba(70, 0, 8, 0.6), #000 88%);
+  transition: opacity 1.4s ease;
+}
+
+.gh-fade.is-on {
+  opacity: 1;
+}
+
+/* compact HUD */
+.game-hud {
+  display: none;
+  position: fixed;
+  z-index: 14;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(8px, env(safe-area-inset-left));
+  right: max(8px, env(safe-area-inset-right));
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.game-hud.is-on {
+  display: flex;
+}
+
+.gh-chip {
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: rgba(8, 9, 14, 0.74);
+  border: 1px solid var(--hud-border);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.gh-roar {
+  margin-right: auto;
+  color: var(--text-muted);
+}
+
+.gh-roar.is-ready {
+  color: #ffe3bf;
+  border-color: rgba(245, 158, 66, 0.65);
+  background: rgba(245, 158, 66, 0.22);
+}
+
+.gh-icon-btn {
+  pointer-events: auto;
+  min-width: 44px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-border-bright);
+  background: rgba(8, 9, 14, 0.74);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gh-warmth {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gh-warmth-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gh-ember);
+}
+
+.gh-warmth-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(8, 9, 14, 0.74);
+  border: 1px solid var(--hud-border);
+  overflow: hidden;
+}
+
+.gh-warmth-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ff4a14, #ffb347);
+  transition: width 0.25s ease;
+}
+
+.gh-warmth.is-low .gh-warmth-fill {
+  background: linear-gradient(90deg, #7a0a14, #d11b2a);
+}
+
+/* banner + floating score */
+.gh-banner {
+  position: fixed;
+  top: 24%;
+  left: 0;
+  right: 0;
+  z-index: 16;
+  text-align: center;
+  padding: 0 16px;
+  color: var(--gh-bone);
+  font-size: clamp(18px, 5vw, 34px);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.9), 0 0 30px rgba(179, 18, 31, 0.6);
+  opacity: 0;
+  transition: opacity 0.6s ease;
+  pointer-events: none;
+}
+
+.gh-banner.is-on {
+  opacity: 1;
+}
+
+.gh-float {
+  position: fixed;
+  z-index: 16;
+  opacity: 0;
+  pointer-events: none;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 800;
+  color: #ffd9a0;
+  text-shadow: 0 0 10px rgba(255, 122, 46, 0.9), 0 2px 4px #000;
+  transform: translate(-50%, -50%);
+}
+
+.gh-float.is-on {
+  animation: gh-rise 1s ease-out forwards;
+}
+
+@keyframes gh-rise {
+  0% { opacity: 0; transform: translate(-50%, -30%) scale(0.8); }
+  15% { opacity: 1; transform: translate(-50%, -60%) scale(1.15); }
+  100% { opacity: 0; transform: translate(-50%, -190%) scale(1); }
+}
+
+/* full-screen cards: title, end, pause */
+.gh-screen {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 28;
+  pointer-events: auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+  text-align: center;
+  overflow-y: auto;
+  background: radial-gradient(circle at 50% 38%, rgba(10, 5, 8, 0.3), rgba(3, 2, 4, 0.9));
+  color: var(--gh-bone);
+}
+
+.gh-screen.is-on {
+  display: flex;
+}
+
+.gh-end {
+  background: radial-gradient(circle at 50% 40%, rgba(12, 4, 6, 0.55), rgba(2, 1, 2, 0.92));
+}
+
+.gh-pause {
+  background: rgba(2, 2, 4, 0.78);
+}
+
+.gh-logo {
+  margin: 0;
+  font-size: clamp(40px, 11vw, 92px);
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  text-shadow: 0 0 40px rgba(179, 18, 31, 0.55);
+}
+
+.gh-sub {
+  margin: 0;
+  font-size: clamp(16px, 4.2vw, 30px);
+  font-weight: 600;
+  letter-spacing: 0.5em;
+  text-indent: 0.5em;
+  color: var(--gh-ember);
+}
+
+.gh-tag {
+  margin: 4px 0 8px;
+  font-size: clamp(14px, 3.6vw, 18px);
+  color: var(--text-secondary);
+}
+
+.gh-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.gh-btn {
+  min-height: 48px;
+  padding: 0 24px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hud-border-bright);
+  background: rgba(16, 20, 30, 0.82);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gh-btn:hover,
+.gh-btn:focus-visible {
+  border-color: var(--gh-ember);
+  outline: none;
+}
+
+.gh-btn.is-primary {
+  border-color: rgba(255, 122, 46, 0.75);
+  background: linear-gradient(180deg, rgba(255, 122, 46, 0.34), rgba(179, 18, 31, 0.34));
+  color: #fff1de;
+}
+
+.gh-best {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.gh-hint {
+  margin: 0;
+  max-width: 460px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.gh-end-title {
+  margin: 0;
+  font-size: clamp(20px, 5.4vw, 40px);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #ff6a5e;
+}
+
+.gh-end-title.is-won {
+  color: #ffd9a0;
+}
+
+.gh-end-score {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+/* very short landscape phones: tighten the cards so nothing scrolls off */
+@media (max-height: 460px) {
+  .gh-screen { gap: 8px; }
+  .gh-logo { font-size: 36px; }
+  .gh-hint { display: none; }
+  .gh-btn { min-height: 42px; }
 }

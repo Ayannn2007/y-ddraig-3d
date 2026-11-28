@@ -250,7 +250,7 @@ export function createAnimStateMachine(rig, options = {}) {
   }
 
   function update(rawDt, ctx) {
-    const dt = Math.min(Math.max(rawDt || 0.016, 0.0005), 0.05);
+    const dt = Math.min(Math.max(rawDt || 0.016, 0.0005), 0.066);
     sm.simTime += dt;
     sm.stateTime += dt;
     if (sm.crossFade < 1) {

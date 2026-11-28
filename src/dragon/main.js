@@ -10,6 +10,13 @@ import { createDragonHud } from './hud.js';
 import { createDragonAudio } from './audio.js';
 import { loadBlenderAttachments } from './blenderLoader.js';
 import { createWorldLogger, LOG_CATEGORIES } from './worldLogger.js';
+import { createHollowNightGame } from './game.js';
+import { createGameHud } from './gameHud.js';
+
+// L1: the logger exists before boot so module-load and boot failures are captured too.
+const worldLogger = createWorldLogger({ maxEntries: 5000 });
+worldLogger.installBrowserHooks();
+if (typeof window !== 'undefined') window.__WORLD_LOG__ = worldLogger;
 
 // Far enough back that the full wingspan clears the HUD.
 const HOME_CAMERA = new THREE.Vector3(3.9, 2.5, 4.9);
@@ -28,6 +35,10 @@ export const ADAPTIVE_TIERS = [
 export function createAdaptiveQualityScaler(callbacks = {}) {
   let tierIndex = 0;
   let lowFpsSeconds = 0;
+  let highFpsSeconds = 0;
+  let clockSeconds = 0;
+  let lastUpAt = -Infinity;
+  let upLocked = false; // a step up that had to be undone quickly is not tried again
 
   function applyTier(idx) {
     const clamped = Math.max(0, Math.min(ADAPTIVE_TIERS.length - 1, idx));
@@ -39,22 +50,35 @@ export function createAdaptiveQualityScaler(callbacks = {}) {
 
   function update(dt, rollingFps) {
     const safeDt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
-    if (tierIndex >= ADAPTIVE_TIERS.length - 1) return ADAPTIVE_TIERS[tierIndex];
+    clockSeconds += safeDt;
 
     if (rollingFps < 35) {
-      lowFpsSeconds += safeDt;
-      if (lowFpsSeconds > 3.0) {
-        lowFpsSeconds = 0;
-        applyTier(tierIndex + 1);
+      highFpsSeconds = 0;
+      if (tierIndex < ADAPTIVE_TIERS.length - 1) {
+        lowFpsSeconds += safeDt;
+        if (lowFpsSeconds > 3.0) {
+          lowFpsSeconds = 0;
+          if (clockSeconds - lastUpAt < 30) upLocked = true;
+          applyTier(tierIndex + 1);
+        }
       }
     } else {
       lowFpsSeconds = Math.max(0, lowFpsSeconds - safeDt * 0.5);
+      // Hysteresis: 5 s comfortably above target (55 fps) before spending quality again.
+      highFpsSeconds = rollingFps >= 55 ? highFpsSeconds + safeDt : 0;
+      if (highFpsSeconds > 5.0 && tierIndex > 0 && !upLocked) {
+        highFpsSeconds = 0;
+        lastUpAt = clockSeconds;
+        applyTier(tierIndex - 1);
+      }
     }
     return ADAPTIVE_TIERS[tierIndex];
   }
 
   function reset() {
     lowFpsSeconds = 0;
+    highFpsSeconds = 0;
+    upLocked = false;
     return applyTier(0);
   }
 
@@ -78,8 +102,8 @@ function getGpuInfo(renderer) {
       vendor = String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || '');
       gpuRenderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
     }
-  } catch {
-    // Ignore extension restriction
+  } catch (err) {
+    worldLogger.log(LOG_CATEGORIES.SYSTEM, 'webgl.debug_info_unavailable', { message: err && err.message }, 'warn');
   }
   return {
     isWebGL2: Boolean(cap.isWebGL2),
@@ -98,12 +122,11 @@ function boot() {
   if (!canvas || !hudContainer) return;
 
   const bootStartMs = performance.now();
-  const worldLogger = createWorldLogger({ maxEntries: 5000 });
-  worldLogger.installBrowserHooks();
-  window.__WORLD_LOG__ = worldLogger;
+  const isCoarse = window.matchMedia('(pointer: coarse)').matches;
   worldLogger.log(LOG_CATEGORIES.SYSTEM, 'boot.start', {
     viewport: { w: window.innerWidth, h: window.innerHeight },
     dpr: window.devicePixelRatio || 1,
+    coarsePointer: isCoarse,
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
   });
 
@@ -111,7 +134,8 @@ function boot() {
   const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.04, 180);
   camera.position.copy(HOME_CAMERA);
 
-  const dr = createDragonRenderer(canvas, scene, camera);
+  // Phones: no MSAA and DPR <= 1.5 (bloom stays: the wraith eyes need it).
+  const dr = createDragonRenderer(canvas, scene, camera, { coarse: isCoarse, maxDpr: isCoarse ? 1.5 : 2.0 });
   const renderer = dr.renderer;
   worldLogger.log(LOG_CATEGORIES.SYSTEM, 'webgl.info', getGpuInfo(renderer));
 
@@ -123,7 +147,9 @@ function boot() {
 
   const breath = createBreathEffect(scene);
   breath.setTerrainHeightFn(getTerrainHeight);
-  const audio = createDragonAudio();
+  const audio = createDragonAudio({
+    onWarn: (event, data) => worldLogger.log(LOG_CATEGORIES.SYSTEM, event, data, 'warn'),
+  });
   const lighting = createDarkFantasyEnvironment(renderer, scene);
   const controller = createDragonController(rig, breath, materials, audio, lighting);
 
@@ -161,6 +187,9 @@ function boot() {
   const _desired = new THREE.Vector3();
   const _shakeOffset = new THREE.Vector3();
   let turntableAngle = 0;
+  let chaseBack = 3.1;
+  let chaseUp = 1.65;
+  let breathPointerId = null; // only the pointer that started a canvas flame may end it
 
   const qualityScaler = createAdaptiveQualityScaler({
     onApplyTier: (cfg) => {
@@ -172,6 +201,7 @@ function boot() {
       worldLogger.log(LOG_CATEGORIES.PERF, 'perf.tier_change', cfg);
     },
   });
+  if (isCoarse) qualityScaler.setTier(1); // phones start at the middle tier and step up if they can
 
   function setCameraMode(id) {
     cameraMode = id;
@@ -185,6 +215,24 @@ function boot() {
     }
     hud.setActiveCameraMode(id);
     worldLogger.log(LOG_CATEGORIES.PERF, 'camera.mode', { mode: id });
+  }
+
+  function resetDragon() {
+    controller.reset();
+    rig.root.position.set(0, getTerrainHeight(0, 0), 0);
+    controls.target.set(0, 0.72, 0.15);
+    camera.position.copy(HOME_CAMERA);
+    controls.update();
+    rig.root.getWorldPosition(_prevRoot); // D9: no camera jump from a stale previous root
+  }
+
+  function snapChaseCamera() {
+    rig.root.getWorldPosition(_root);
+    _prevRoot.copy(_root);
+    rig.headParts.headGroup.getWorldPosition(_head);
+    const yaw = controller.state.yaw;
+    camera.position.set(_root.x - Math.sin(yaw) * chaseBack, _root.y + chaseUp, _root.z - Math.cos(yaw) * chaseBack);
+    camera.lookAt(_head);
   }
 
   function cycleCameraMode() {
@@ -211,11 +259,7 @@ function boot() {
       worldLogger.log(LOG_CATEGORIES.INPUT, 'ui.action', { action: a });
       worldLogger.log(LOG_CATEGORIES.WORLD, `action.${a}`, { mode: controller.state.mode, pos: controller.state.position });
       if (a === 'reset') {
-        controller.reset();
-        rig.root.position.set(0, getTerrainHeight(0, 0), 0);
-        controls.target.set(0, 0.72, 0.15);
-        camera.position.copy(HOME_CAMERA);
-        controls.update();
+        resetDragon();
       } else if (a === 'cycleCamera') {
         cycleCameraMode();
       } else {
@@ -283,8 +327,77 @@ function boot() {
     },
   });
 
+  const gameHud = createGameHud(document.getElementById('dragon-app') || document.body, {
+    logger: worldLogger,
+    coarse: isCoarse,
+    onBegin: () => startGame(),
+    onStudio: () => enterStudio(),
+    onLogs: () => hud.toggleLogs(),
+    onPause: () => pauseGame(),
+    onResume: () => resumeGame(),
+  });
+  const game = createHollowNightGame({
+    scene,
+    camera,
+    renderer,
+    controller,
+    rig,
+    env: lighting,
+    audio,
+    logger: worldLogger,
+    hud: gameHud,
+  });
+
+  function startGame() {
+    audio.unlock();
+    if (isCoarse && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      const p = document.documentElement.requestFullscreen();
+      if (p && p.catch) {
+        p.catch((err) => worldLogger.log(LOG_CATEGORIES.SYSTEM, 'fullscreen.rejected', { message: err && err.message }, 'warn'));
+      }
+    }
+    activeLightingPreset = 'stormRuins';
+    lighting.setPreset('stormRuins');
+    controller.releaseAllInputs();
+    setCameraMode('chase');
+    resetDragon();
+    snapChaseCamera();
+    gameHud.hideTitle();
+    gameHud.hideEnd();
+    gameHud.showPause(false);
+    gameHud.setMode(true);
+    game.start();
+  }
+
+  function enterStudio() {
+    game.stop();
+    controller.releaseAllInputs();
+    gameHud.hideTitle();
+    gameHud.hideEnd();
+    gameHud.showPause(false);
+    gameHud.setMode(false);
+    resetDragon();
+    setCameraMode('orbit');
+  }
+
+  function pauseGame() {
+    if (!game.getState().running) return;
+    game.pause();
+    controller.releaseAllInputs();
+    gameHud.showPause(game.getState().paused);
+  }
+
+  function resumeGame() {
+    game.resume();
+    gameHud.showPause(false);
+  }
+
   function onKeyDown(e) {
     audio.unlock();
+    if (game.getState().paused) {
+      resumeGame();
+      return;
+    }
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (e.code === 'Space' || e.code.indexOf('Arrow') === 0) e.preventDefault();
@@ -299,6 +412,7 @@ function boot() {
     else if (e.code === 'Digit4') setCameraMode('turntable');
     else if (e.code === 'KeyV') cycleCameraMode();
     else if (e.code === 'KeyL') hud.toggleLogs();
+    else if (e.code === 'KeyP') pauseGame();
     else if (e.code === 'KeyH') hud.toggleVisible();
     else if (e.code === 'KeyM') {
       const muted = audio.toggleMute();
@@ -312,17 +426,21 @@ function boot() {
   function onPointerDown(e) {
     audio.unlock();
     if (e.target !== renderer.domElement) return;
-    if (e.button === 0 && (cameraMode === 'chase' || cameraMode === 'turntable')) {
+    if (isCoarse) return; // touch: flame only from the FLAME button, so stray taps never burn
+    if (e.button === 0 && breathPointerId === null && (cameraMode === 'chase' || cameraMode === 'turntable')) {
+      breathPointerId = e.pointerId;
       worldLogger.log(LOG_CATEGORIES.INPUT, 'pointer.breath_down', { x: e.clientX, y: e.clientY });
       controller.setPointerBreath(true);
     }
   }
   function onPointerUp(e) {
-    if (e.button === 0 && e.target === renderer.domElement) {
-      controller.setPointerBreath(false);
-    } else if (e.button === 0) {
-      controller.setPointerBreath(false);
-    }
+    if (breathPointerId === null || e.pointerId !== breathPointerId) return; // another finger/pointer: ignore
+    breathPointerId = null;
+    controller.setPointerBreath(false);
+  }
+  function releaseEverything() {
+    breathPointerId = null;
+    controller.releaseAllInputs();
   }
   function onPointerMove(e) {
     hud.setReticlePosition(e.clientX, e.clientY);
@@ -340,7 +458,11 @@ function boot() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     camera.aspect = w / h;
-    if (w > 900) camera.setViewOffset(w, h, w * 0.14, 0, w, h);
+    const portrait = camera.aspect < 1;
+    camera.fov = portrait ? 52 : 38;
+    chaseBack = portrait ? 4.6 : 3.1;
+    chaseUp = portrait ? 2.2 : 1.65;
+    if (w > 900 && !isCoarse) camera.setViewOffset(w, h, w * 0.14, 0, w, h);
     else camera.clearViewOffset();
     camera.updateProjectionMatrix();
     dr.setSize(w, h);
@@ -359,7 +481,17 @@ function boot() {
   window.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
-  window.addEventListener('blur', () => controller.setPointerBreath(false));
+  window.addEventListener('blur', releaseEverything);
+  window.addEventListener('touchend', () => audio.unlock(), { passive: true });
+  window.addEventListener('click', () => audio.unlock());
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      releaseEverything();
+      pauseGame();
+    } else {
+      audio.unlock();
+    }
+  });
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('resize', resize);
   renderer.domElement.addEventListener('webglcontextlost', onContextLost);
@@ -367,43 +499,49 @@ function boot() {
 
   resize();
 
-  const gpPrev = { a: false, b: false, y: false, rb: false, lb: false };
+  // D12: remember what the pad last told the controller and only call it on a change, so an
+  // idle pad can never overwrite keyboard or touch input every frame.
+  const gpPrev = {
+    fwd: false, back: false, left: false, right: false,
+    a: false, b: false, y: false, rb: false, lb: false, boost: false, flame: false,
+  };
+  let gpWasLive = false;
+  function gpSet(key, value, apply) {
+    if (gpPrev[key] === value) return;
+    gpPrev[key] = value;
+    apply(value);
+  }
   function pollGamepad() {
     if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
     const pads = navigator.getGamepads();
     const gp = pads && (pads[0] || pads[1] || pads[2] || pads[3]);
-    if (!gp || !gp.axes || !gp.buttons) return;
-
+    const live = Boolean(gp && gp.axes && gp.buttons);
+    if (!live && !gpWasLive) return; // no pad and nothing to release
+    gpWasLive = live;
     const deadzone = 0.24;
-    const ax0 = Math.abs(gp.axes[0] || 0) > deadzone ? gp.axes[0] : 0;
-    const ax1 = Math.abs(gp.axes[1] || 0) > deadzone ? gp.axes[1] : 0;
-    controller.setVirtualControl('forward', ax1 < -deadzone);
-    controller.setVirtualControl('backward', ax1 > deadzone);
-    controller.setVirtualControl('left', ax0 < -deadzone);
-    controller.setVirtualControl('right', ax0 > deadzone);
+    const ax0 = live && Math.abs(gp.axes[0] || 0) > deadzone ? gp.axes[0] : 0;
+    const ax1 = live && Math.abs(gp.axes[1] || 0) > deadzone ? gp.axes[1] : 0;
+    const pressed = (i) => live && Boolean(gp.buttons[i] && gp.buttons[i].pressed);
+    const btnA = pressed(0);
+    const btnB = pressed(1);
+    const btnX = pressed(2);
+    const btnY = pressed(3);
+    const btnLB = pressed(4);
+    const btnRB = pressed(5);
+    const ltVal = live && gp.buttons[6] ? gp.buttons[6].value : 0;
+    const rtVal = live && gp.buttons[7] ? gp.buttons[7].value : 0;
 
-    const btnA = Boolean(gp.buttons[0] && gp.buttons[0].pressed);
-    const btnB = Boolean(gp.buttons[1] && gp.buttons[1].pressed);
-    const btnX = Boolean(gp.buttons[2] && gp.buttons[2].pressed);
-    const btnY = Boolean(gp.buttons[3] && gp.buttons[3].pressed);
-    const btnLB = Boolean(gp.buttons[4] && gp.buttons[4].pressed);
-    const btnRB = Boolean(gp.buttons[5] && gp.buttons[5].pressed);
-    const ltVal = gp.buttons[6] ? gp.buttons[6].value : 0;
-    const rtVal = gp.buttons[7] ? gp.buttons[7].value : 0;
-
-    controller.setVirtualControl('up', btnA);
-    controller.setVirtualControl('down', btnB);
-    controller.setKey('ShiftLeft', ltVal > 0.35);
-    controller.setPointerBreath(rtVal > 0.35 || btnX);
-
-    if (btnY && !gpPrev.y) controller.triggerAction('roar');
-    if (btnRB && !gpPrev.rb) controller.triggerAction('bite');
-    if (btnLB && !gpPrev.lb) controller.triggerAction('tailWhip');
-    gpPrev.a = btnA;
-    gpPrev.b = btnB;
-    gpPrev.y = btnY;
-    gpPrev.rb = btnRB;
-    gpPrev.lb = btnLB;
+    gpSet('fwd', ax1 < -deadzone, (v) => controller.setVirtualControl('forward', v));
+    gpSet('back', ax1 > deadzone, (v) => controller.setVirtualControl('backward', v));
+    gpSet('left', ax0 < -deadzone, (v) => controller.setVirtualControl('left', v));
+    gpSet('right', ax0 > deadzone, (v) => controller.setVirtualControl('right', v));
+    gpSet('a', btnA, (v) => controller.setVirtualControl('up', v));
+    gpSet('b', btnB, (v) => controller.setVirtualControl('down', v));
+    gpSet('boost', ltVal > 0.35, (v) => controller.setKey('ShiftLeft', v));
+    gpSet('flame', rtVal > 0.35 || btnX, (v) => controller.setPointerBreath(v));
+    gpSet('y', btnY, (v) => v && controller.triggerAction('roar'));
+    gpSet('rb', btnRB, (v) => v && controller.triggerAction('bite'));
+    gpSet('lb', btnLB, (v) => v && controller.triggerAction('tailWhip'));
   }
 
   function updateCamera(dt, nowSec) {
@@ -418,7 +556,7 @@ function boot() {
       controls.update();
     } else if (cameraMode === 'chase') {
       const yaw = controller.state.yaw;
-      _desired.set(_root.x - Math.sin(yaw) * 3.1, _root.y + 1.65, _root.z - Math.cos(yaw) * 3.1);
+      _desired.set(_root.x - Math.sin(yaw) * chaseBack, _root.y + chaseUp, _root.z - Math.cos(yaw) * chaseBack);
       camera.position.lerp(_desired, Math.min(1, dt * 3));
       camera.lookAt(_head);
     } else if (cameraMode === 'macro') {
@@ -454,10 +592,11 @@ function boot() {
   let firstFrame = true;
   let frameCount = 0;
   let lastLogRefreshMs = 0;
+  let tele = controller.update(0.016);
 
   function loop(now) {
     const rawFrameMs = Math.max(0.5, now - last);
-    const dt = Math.min(0.05, rawFrameMs / 1000) || 0.016;
+    const dt = Math.min(0.066, rawFrameMs / 1000) || 0.016; // 0.066 keeps 15-20 fps phones out of slow motion
     last = now;
     fps = fps * 0.9 + (1 / Math.max(dt, 0.001)) * 0.1;
     frameCount += 1;
@@ -465,10 +604,16 @@ function boot() {
     pollGamepad();
     const activeTier = frameCount > 90 ? qualityScaler.update(dt, fps) : qualityScaler.getTier();
 
-    const tele = controller.update(dt);
-    syncScales();
-    updateCamera(dt, now * 0.001);
-    lighting.update(dt, _root);
+    const gameState = game.getState();
+    const simDt = gameState.paused ? 0 : dt; // paused: nothing in the world moves
+    if (!gameState.paused) {
+      tele = controller.update(dt);
+      syncScales();
+    }
+    game.update(dt, now * 0.001);
+    if (gameState.running) gameHud.update(gameState);
+    updateCamera(simDt, now * 0.001);
+    lighting.update(simDt, _root);
     dr.render();
     const rStats = dr.getRenderStats();
     const resInfo = dr.getResolutionInfo();
@@ -540,10 +685,37 @@ function boot() {
     cycleCameraMode,
     capture4KSnapshot: dr.capture4KSnapshot,
     blenderLoadReport,
+    game,
+    gameHud,
+    isCoarse,
   };
 }
 
+function showBootError(err) {
+  const message = (err && err.message) || String(err);
+  worldLogger.log(LOG_CATEGORIES.ERROR, 'boot.failed', { message, stack: String((err && err.stack) || '').slice(0, 600) }, 'error');
+  const loader = document.getElementById('dragon-loader');
+  if (!loader) return;
+  loader.classList.remove('is-ready');
+  loader.classList.add('is-error');
+  loader.textContent = '';
+  const title = document.createElement('strong');
+  title.textContent = 'Your browser could not start 3D graphics';
+  const detail = document.createElement('code');
+  detail.textContent = message;
+  loader.appendChild(title);
+  loader.appendChild(detail);
+}
+
+function startApp() {
+  try {
+    boot();
+  } catch (err) {
+    showBootError(err);
+  }
+}
+
 if (typeof document !== 'undefined') {
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startApp);
+  else startApp();
 }
