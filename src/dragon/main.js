@@ -7,6 +7,8 @@ import { createDragonController } from './dragonController.js';
 import { LIGHTING_PRESETS, createLightingAndStage } from './lighting.js';
 import { QUALITY_MODES, createDragonRenderer } from './renderer.js';
 import { createDragonHud } from './hud.js';
+import { createDragonAudio } from './audio.js';
+import { loadBlenderAttachments } from './blenderLoader.js';
 
 // Far enough back that the full wingspan clears the HUD.
 const HOME_CAMERA = new THREE.Vector3(3.9, 2.5, 4.9);
@@ -28,8 +30,14 @@ function boot() {
   const rig = createDragonRig(materials);
   scene.add(rig.root);
   const breath = createBreathEffect(scene);
-  const controller = createDragonController(rig, breath, materials);
+  const audio = createDragonAudio();
+  const controller = createDragonController(rig, breath, materials, audio);
   const lighting = createLightingAndStage(renderer, scene);
+  let blenderLoadReport = null;
+  loadBlenderAttachments(rig, materials).then((rep) => {
+    blenderLoadReport = rep;
+    if (window.__DRAGON_APP__) window.__DRAGON_APP__.blenderLoadReport = rep;
+  });
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -91,6 +99,7 @@ function boot() {
   });
 
   function onKeyDown(e) {
+    audio.unlock();
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (e.code === 'Space' || e.code.indexOf('Arrow') === 0) e.preventDefault();
@@ -99,9 +108,11 @@ function boot() {
     else if (e.code === 'Digit3') setCameraMode('macro');
     else if (e.code === 'Digit4') setCameraMode('turntable');
     else if (e.code === 'KeyH') hud.toggleVisible();
+    else if (e.code === 'KeyM') audio.toggleMute();
     else controller.setKey(e.code, true);
   }
   function onKeyUp(e) { controller.setKey(e.code, false); }
+  function onPointerDown() { audio.unlock(); }
   function onPointerMove(e) {
     if (cameraMode !== 'orbit') return;
     const x = (e.clientX / window.innerWidth) * 2 - 1;
@@ -122,6 +133,7 @@ function boot() {
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('resize', resize);
   renderer.domElement.addEventListener('webglcontextlost', onContextLost);
@@ -184,7 +196,7 @@ function boot() {
   }
   requestAnimationFrame(loop);
 
-  window.__DRAGON_APP__ = { rig, controller, camera, controls, setCameraMode,capture4KSnapshot: dr.capture4KSnapshot };
+  window.__DRAGON_APP__ = { rig, controller, audio, renderer, scene, camera, controls, setCameraMode, capture4KSnapshot: dr.capture4KSnapshot, blenderLoadReport };
 }
 
 if (typeof document !== 'undefined') {

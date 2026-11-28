@@ -1,127 +1,132 @@
 import * as THREE from 'three';
 
-const HIGH_RES_SIZE = 2048;
+const HIGH_RES_SIZE = 1024;
 const FILIGREE_SIZE = 1024;
 const TWO_PI = Math.PI * 2;
 
 /**
- * Five museum-grade forged metal alloy presets.
- * Every preset enforces metalness >= 0.9 for primary armor and scale plates.
+ * Five forged-metal alloy presets tuned for weathered, menacing realism (never shiny toy plastic).
+ * Default `damascusGunmetal` features charred volcanic iron & weathered gunmetal contrast.
  */
 export const ALLOY_PRESETS = {
   damascusGunmetal: {
-    label: 'Damascus Gunmetal',
-    metalness: 0.95,
-    roughness: 0.22,
-    clearcoat: 0.48,
-    clearcoatRoughness: 0.14,
-    anisotropy: 0.72,
-    iridescence: 0.2,
-    iridescenceIOR: 1.48,
-    envMapIntensity: 1.25,
-    forgeIntensity: 2.2,
+    label: 'Volcanic Iron',
+    metalness: 0.9,
+    roughness: 0.36,
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.32,
+    anisotropy: 0.58,
+    iridescence: 0.14,
+    iridescenceIOR: 1.46,
+    envMapIntensity: 1.12,
+    forgeIntensity: 2.0,
     colors: {
-      armor: '#3f4754',
-      scales: '#2c333e',
-      trim: '#cfa357',
-      underbelly: '#232830',
-      wingFoil: '#614e42',
-      horns: '#1e232a',
-      claws: '#c6d0dd',
-      forgeGlow: '#ff7b1a',
+      armor: '#2c313a',
+      scales: '#1f232b',
+      trim: '#8f6b36',
+      underbelly: '#171a20',
+      wingFoil: '#3b2e28',
+      horns: '#14171c',
+      claws: '#99a3b0',
+      forgeGlow: '#ff5214',
     },
   },
   chromeGold: {
-    label: 'Chrome & 24K Gold',
-    metalness: 0.98,
-    roughness: 0.13,
-    clearcoat: 0.6,
-    clearcoatRoughness: 0.07,
-    anisotropy: 0.82,
-    iridescence: 0.14,
-    iridescenceIOR: 1.38,
-    envMapIntensity: 1.18,
-    forgeIntensity: 2.2,
+    label: 'Steel & Tarnished Gold',
+    metalness: 0.94,
+    roughness: 0.24,
+    clearcoat: 0.32,
+    clearcoatRoughness: 0.2,
+    anisotropy: 0.72,
+    iridescence: 0.12,
+    iridescenceIOR: 1.4,
+    envMapIntensity: 1.15,
+    forgeIntensity: 2.1,
     colors: {
-      armor: '#d6dde6',
-      scales: '#9faab9',
-      trim: '#ebb948',
-      underbelly: '#3a414c',
-      wingFoil: '#9e865a',
-      horns: '#2d333e',
-      claws: '#edf2f8',
+      armor: '#8f98a4',
+      scales: '#6c7480',
+      trim: '#c99c3c',
+      underbelly: '#2b3038',
+      wingFoil: '#6b5a40',
+      horns: '#1f242c',
+      claws: '#c8d0da',
       forgeGlow: '#2ee6ff',
     },
   },
   temperedBronze: {
-    label: 'Tempered Bronze',
-    metalness: 0.93,
-    roughness: 0.26,
-    clearcoat: 0.4,
-    clearcoatRoughness: 0.18,
-    anisotropy: 0.58,
-    iridescence: 0.28,
+    label: 'Charred Bronze',
+    metalness: 0.9,
+    roughness: 0.34,
+    clearcoat: 0.22,
+    clearcoatRoughness: 0.28,
+    anisotropy: 0.55,
+    iridescence: 0.24,
     iridescenceIOR: 1.54,
-    envMapIntensity: 1.22,
-    forgeIntensity: 2.2,
+    envMapIntensity: 1.15,
+    forgeIntensity: 2.1,
     colors: {
-      armor: '#845e3d',
-      scales: '#5a3d27',
-      trim: '#dfc07f',
-      underbelly: '#27221f',
-      wingFoil: '#526056',
-      horns: '#30241b',
-      claws: '#d2935e',
-      forgeGlow: '#ff5514',
+      armor: '#684930',
+      scales: '#442e1d',
+      trim: '#b8985c',
+      underbelly: '#1e1a17',
+      wingFoil: '#3f4941',
+      horns: '#241a13',
+      claws: '#b47b4a',
+      forgeGlow: '#ff4810',
     },
   },
   bluedTitanium: {
-    label: 'Blued Titanium',
-    metalness: 0.96,
-    roughness: 0.18,
-    clearcoat: 0.54,
-    clearcoatRoughness: 0.11,
-    anisotropy: 0.76,
-    iridescence: 0.68,
+    label: 'Abyssal Titanium',
+    metalness: 0.93,
+    roughness: 0.28,
+    clearcoat: 0.28,
+    clearcoatRoughness: 0.22,
+    anisotropy: 0.68,
+    iridescence: 0.54,
     iridescenceIOR: 1.66,
-    envMapIntensity: 1.28,
-    forgeIntensity: 2.3,
+    envMapIntensity: 1.18,
+    forgeIntensity: 2.2,
     colors: {
-      armor: '#2e3a4e',
-      scales: '#212b3d',
-      trim: '#d7e0eb',
-      underbelly: '#1b212b',
-      wingFoil: '#444866',
-      horns: '#161c26',
-      claws: '#e0e8f2',
-      forgeGlow: '#6bc8ff',
+      armor: '#242e3e',
+      scales: '#19212e',
+      trim: '#9aa6b5',
+      underbelly: '#141921',
+      wingFoil: '#34384e',
+      horns: '#11161e',
+      claws: '#bcc6d4',
+      forgeGlow: '#52b8ff',
     },
   },
   rosePlatinum: {
-    label: 'Rose Gold & Platinum',
-    metalness: 0.97,
-    roughness: 0.16,
-    clearcoat: 0.58,
-    clearcoatRoughness: 0.09,
-    anisotropy: 0.8,
-    iridescence: 0.22,
+    label: 'Ashen Copper & Iron',
+    metalness: 0.92,
+    roughness: 0.28,
+    clearcoat: 0.26,
+    clearcoatRoughness: 0.24,
+    anisotropy: 0.65,
+    iridescence: 0.18,
     iridescenceIOR: 1.44,
-    envMapIntensity: 1.22,
-    forgeIntensity: 2.2,
+    envMapIntensity: 1.15,
+    forgeIntensity: 2.1,
     colors: {
-      armor: '#c8cfd8',
-      scales: '#8d96a3',
-      trim: '#df9c84',
-      underbelly: '#33363e',
-      wingFoil: '#a37568',
-      horns: '#24272f',
-      claws: '#f0f3f7',
-      forgeGlow: '#ff9048',
+      armor: '#8c929c',
+      scales: '#5f646e',
+      trim: '#ba7a62',
+      underbelly: '#23262d',
+      wingFoil: '#6e4e46',
+      horns: '#1a1c22',
+      claws: '#cfd5dd',
+      forgeGlow: '#ff7a36',
     },
   },
 };
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+const FURNACE_CRIMSON = new THREE.Color('#a81a06');
+const FURNACE_AMBER = new THREE.Color('#ff6214');
+const FURNACE_WHITE_HOT = new THREE.Color('#ffe09e');
+const _tmpFurnace = new THREE.Color();
 
 function hash2D(ix, iy, seed) {
   let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041)) | 0;
@@ -175,7 +180,7 @@ function sampleBrushedGrain(u, v, seed) {
   const streak = tileFbm(u, v, 8, 256, 3, seed);
   const fineStreak = tileValueNoise(u, v, 16, 512, seed + 411);
   const scratchNoise = tileValueNoise(u + v * 0.22, v, 32, 256, seed + 733);
-  const microScratch = Math.abs(scratchNoise - 0.5) < 0.012 ? -0.32 : 0;
+  const microScratch = Math.abs(scratchNoise - 0.5) < 0.015 ? -0.34 : 0;
   return clamp01(streak * 0.62 + fineStreak * 0.38 + microScratch);
 }
 
@@ -218,10 +223,6 @@ function writeGrayscaleCanvas(field, size, minByte = 0, maxByte = 255) {
   return canvas;
 }
 
-/**
- * Analytical 3x3 Sobel gradient converter from tileable scalar heightfield
- * to tangent-space RGB normal map (+X right, +Y up in UV space, +Z out).
- */
 function heightFieldToNormalCanvas(heightField, size, strength) {
   const canvas = createCanvas(size);
   const ctx = canvas.getContext('2d');
@@ -267,8 +268,7 @@ function heightFieldToNormalCanvas(heightField, size, strength) {
 }
 
 /**
- * Forged 2K Damascus steel pack: swirl billet layers, directional brushed steel lines,
- * clearcoat micro-scratch normal layer, cavity AO, and organic heat-temper thickness map.
+ * Charred volcanic iron / weathered Damascus pack with micro-pitted roughness & dark crevices.
  */
 function buildForgedMetalPack(size, maxAnisotropy) {
   const len = size * size;
@@ -292,23 +292,25 @@ function buildForgedMetalPack(size, maxAnisotropy) {
       const damascus = 0.5 + 0.5 * Math.sin(swirlPhase + Math.sin(swirlPhase * 2.0) * 0.45);
       const brushed = sampleBrushedGrain(u, v, 307);
       const hammer = tileFbm(u, v, 14, 14, 3, 509);
-      const dimple = Math.pow(hammer, 1.32);
+      const dimple = Math.pow(hammer, 1.38);
+      const pitNoise = tileValueNoise(u, v, 64, 64, 887);
+      const microPit = pitNoise < 0.14 ? -0.35 * (1 - pitNoise / 0.14) : 0;
 
-      albedoField[idx] = clamp01(0.75 + damascus * 0.15 + brushed * 0.08 - (1 - dimple) * 0.07);
-      heightField[idx] = clamp01(damascus * 0.25 + brushed * 0.33 + dimple * 0.42);
+      albedoField[idx] = clamp01(0.68 + damascus * 0.14 + brushed * 0.08 - (1 - dimple) * 0.1 + microPit * 0.4);
+      heightField[idx] = clamp01(damascus * 0.24 + brushed * 0.3 + dimple * 0.46 + microPit * 0.65);
       clearcoatHeight[idx] = brushed;
-      roughField[idx] = clamp01(0.28 + (1 - damascus) * 0.24 + (1 - brushed) * 0.28 + (1 - dimple) * 0.16);
-      aoField[idx] = clamp01(0.58 + dimple * 0.28 + damascus * 0.14);
+      roughField[idx] = clamp01(0.36 + (1 - damascus) * 0.22 + (1 - brushed) * 0.24 + (1 - dimple) * 0.16 - microPit * 0.55);
+      aoField[idx] = clamp01(0.46 + dimple * 0.34 + damascus * 0.15 + microPit * 0.7);
       iridField[idx] = clamp01(0.32 + damascus * 0.46 + (1 - dimple) * 0.22);
     }
   }
 
   return {
-    map: configureTexture(writeGrayscaleCanvas(albedoField, size, 36, 252), THREE.SRGBColorSpace, maxAnisotropy),
-    normalMap: configureTexture(heightFieldToNormalCanvas(heightField, size, 2.5), THREE.NoColorSpace, maxAnisotropy),
-    clearcoatNormalMap: configureTexture(heightFieldToNormalCanvas(clearcoatHeight, size, 1.25), THREE.NoColorSpace, maxAnisotropy),
-    roughnessMap: configureTexture(writeGrayscaleCanvas(roughField, size, 28, 236), THREE.NoColorSpace, maxAnisotropy),
-    aoMap: configureTexture(writeGrayscaleCanvas(aoField, size, 70, 255), THREE.NoColorSpace, maxAnisotropy),
+    map: configureTexture(writeGrayscaleCanvas(albedoField, size, 28, 244), THREE.SRGBColorSpace, maxAnisotropy),
+    normalMap: configureTexture(heightFieldToNormalCanvas(heightField, size, 2.7), THREE.NoColorSpace, maxAnisotropy),
+    clearcoatNormalMap: configureTexture(heightFieldToNormalCanvas(clearcoatHeight, size, 1.1), THREE.NoColorSpace, maxAnisotropy),
+    roughnessMap: configureTexture(writeGrayscaleCanvas(roughField, size, 42, 245), THREE.NoColorSpace, maxAnisotropy),
+    aoMap: configureTexture(writeGrayscaleCanvas(aoField, size, 48, 255), THREE.NoColorSpace, maxAnisotropy),
     iridescenceThicknessMap: configureTexture(writeGrayscaleCanvas(iridField, size, 40, 255), THREE.NoColorSpace, maxAnisotropy),
   };
 }
@@ -327,14 +329,11 @@ function evaluateScaleShape(lx, ly, u, v) {
   const dome = Math.sqrt(domeArg) * 0.42;
   const striation = (tileValueNoise(u, v, 128, 32, 811) - 0.5) * 0.06;
   const height = clamp01(bevel * (0.45 + dome + dorsalRidge) + striation);
-  const ao = clamp01(0.24 + bevel * 0.64 + dorsalRidge * 0.36 - Math.max(0, -ly) * 0.14);
+  const ao = clamp01(0.18 + bevel * 0.68 + dorsalRidge * 0.38 - Math.max(0, -ly) * 0.14);
 
   return { height, bevel, ao };
 }
 
-/**
- * 2K overlapping beveled diamond dragon micro-scales with sharp central keel ridge & crevice AO.
- */
 function buildMicroScalePack(size, maxAnisotropy) {
   const len = size * size;
   const heightField = new Float32Array(len);
@@ -354,8 +353,8 @@ function buildMicroScalePack(size, maxAnisotropy) {
       const u = x * invSize;
       const idx = row + x;
 
-      let bestHeight = 0.04;
-      let bestAo = 0.18;
+      let bestHeight = 0.03;
+      let bestAo = 0.12;
       let bestBevel = 0;
 
       for (let dr = -1; dr <= 1; dr++) {
@@ -391,23 +390,20 @@ function buildMicroScalePack(size, maxAnisotropy) {
         }
       }
 
-      const microGrain = tileValueNoise(u, v, 96, 96, 919) * 0.06;
-      heightField[idx] = clamp01(bestHeight + microGrain);
+      const pit = tileValueNoise(u, v, 96, 96, 919) * 0.1;
+      heightField[idx] = clamp01(bestHeight + pit);
       aoField[idx] = bestAo;
-      roughField[idx] = clamp01(0.84 - bestBevel * 0.46 + microGrain);
+      roughField[idx] = clamp01(0.88 - bestBevel * 0.44 + pit);
     }
   }
 
   return {
     normalMap: configureTexture(heightFieldToNormalCanvas(heightField, size, 4.4), THREE.NoColorSpace, maxAnisotropy),
-    roughnessMap: configureTexture(writeGrayscaleCanvas(roughField, size, 32, 238), THREE.NoColorSpace, maxAnisotropy),
-    aoMap: configureTexture(writeGrayscaleCanvas(aoField, size, 24, 255), THREE.NoColorSpace, maxAnisotropy),
+    roughnessMap: configureTexture(writeGrayscaleCanvas(roughField, size, 46, 242), THREE.NoColorSpace, maxAnisotropy),
+    aoMap: configureTexture(writeGrayscaleCanvas(aoField, size, 18, 255), THREE.NoColorSpace, maxAnisotropy),
   };
 }
 
-/**
- * Fine geometric armor filigree engraving seams, beveled inset panels, and domed micro-rivets.
- */
 function buildFiligreePack(size, maxAnisotropy) {
   const len = size * size;
   const heightField = new Float32Array(len);
@@ -442,22 +438,18 @@ function buildFiligreePack(size, maxAnisotropy) {
       const h = clamp01(0.55 + seam + innerGroove + rivet + brushed);
 
       heightField[idx] = h;
-      roughField[idx] = clamp01(0.32 - rivet * 0.25 + (seam < 0 || innerGroove < 0 ? 0.44 : 0) + brushed * 0.35);
-      aoField[idx] = clamp01(0.88 + seam * 0.7 + innerGroove * 0.65 + rivet * 0.12);
+      roughField[idx] = clamp01(0.38 - rivet * 0.22 + (seam < 0 || innerGroove < 0 ? 0.44 : 0) + brushed * 0.35);
+      aoField[idx] = clamp01(0.84 + seam * 0.75 + innerGroove * 0.65 + rivet * 0.12);
     }
   }
 
   return {
     normalMap: configureTexture(heightFieldToNormalCanvas(heightField, size, 3.4), THREE.NoColorSpace, maxAnisotropy),
-    roughnessMap: configureTexture(writeGrayscaleCanvas(roughField, size, 28, 232), THREE.NoColorSpace, maxAnisotropy),
-    aoMap: configureTexture(writeGrayscaleCanvas(aoField, size, 48, 255), THREE.NoColorSpace, maxAnisotropy),
+    roughnessMap: configureTexture(writeGrayscaleCanvas(roughField, size, 38, 238), THREE.NoColorSpace, maxAnisotropy),
+    aoMap: configureTexture(writeGrayscaleCanvas(aoField, size, 40, 255), THREE.NoColorSpace, maxAnisotropy),
   };
 }
 
-/**
- * Generates high-resolution tileable procedural PBR texture packs (2048px forged/scales, 1024px filigree).
- * Returns null safely in headless Node environments where `document` is undefined.
- */
 export function createProceduralTextures(maxAnisotropy = 16) {
   if (typeof document === 'undefined') {
     return null;
@@ -501,13 +493,42 @@ const MATERIAL_KEYS = [
   'forgeGlow',
 ];
 
+function applyFurnaceColor(materials) {
+  const state = materials._state;
+  const preset = ALLOY_PRESETS[state.presetKey] || ALLOY_PRESETS.damascusGunmetal;
+  const heat = clamp01(state.heatIntensity);
+  const { forgeGlow, eyeIris } = materials;
+
+  if (state.presetKey === 'damascusGunmetal' || state.presetKey === 'temperedBronze' || state.presetKey === 'rosePlatinum') {
+    if (heat < 0.5) {
+      _tmpFurnace.lerpColors(FURNACE_CRIMSON, FURNACE_AMBER, heat * 2.0);
+    } else {
+      _tmpFurnace.lerpColors(FURNACE_AMBER, FURNACE_WHITE_HOT, (heat - 0.5) * 2.0);
+    }
+  } else {
+    _tmpFurnace.set(preset.colors.forgeGlow).lerp(FURNACE_WHITE_HOT, Math.max(0, heat - 0.6) * 0.9);
+  }
+
+  const baseForge = state.forgeIntensity;
+  const intensity = baseForge * (0.28 + heat * 1.45);
+  forgeGlow.color.copy(_tmpFurnace);
+  forgeGlow.emissive.copy(_tmpFurnace);
+  forgeGlow.emissiveIntensity = intensity;
+
+  eyeIris.color.set(preset.colors.forgeGlow);
+  eyeIris.emissive.set(preset.colors.forgeGlow);
+  eyeIris.emissiveIntensity = baseForge * (1.1 + heat * 0.9);
+  if (eyeIris.userData?.pupilUniform) {
+    eyeIris.userData.pupilUniform.value = state.pupilScale;
+  }
+}
+
 function applyMaterialState(materials) {
   const state = materials._state;
   const preset = ALLOY_PRESETS[state.presetKey] || ALLOY_PRESETS.damascusGunmetal;
   const { colors } = preset;
   const rScale = state.roughnessScale;
   const irid = state.iridescence;
-  const forge = state.forgeIntensity;
 
   const {
     primaryArmor,
@@ -523,7 +544,7 @@ function applyMaterialState(materials) {
   } = materials;
 
   primaryArmor.color.set(colors.armor);
-  primaryArmor.metalness = Math.max(0.9, preset.metalness);
+  primaryArmor.metalness = Math.max(0.86, preset.metalness);
   primaryArmor.roughness = clamp01(preset.roughness * rScale);
   primaryArmor.clearcoat = preset.clearcoat;
   primaryArmor.clearcoatRoughness = preset.clearcoatRoughness;
@@ -536,88 +557,80 @@ function applyMaterialState(materials) {
   primaryArmor.envMapIntensity = preset.envMapIntensity;
 
   scalePlate.color.set(colors.scales);
-  scalePlate.metalness = Math.max(0.9, preset.metalness - 0.01);
-  scalePlate.roughness = clamp01(preset.roughness * 0.9 * rScale);
-  scalePlate.clearcoat = preset.clearcoat * 0.88;
+  scalePlate.metalness = Math.max(0.86, preset.metalness - 0.01);
+  scalePlate.roughness = clamp01(preset.roughness * 0.95 * rScale);
+  scalePlate.clearcoat = preset.clearcoat * 0.75;
   scalePlate.clearcoatRoughness = preset.clearcoatRoughness;
-  scalePlate.anisotropy = preset.anisotropy * 0.72;
-  scalePlate.iridescence = clamp01(irid * 0.92);
+  scalePlate.anisotropy = preset.anisotropy * 0.7;
+  scalePlate.iridescence = clamp01(irid * 0.9);
   scalePlate.iridescenceIOR = preset.iridescenceIOR;
   scalePlate.iridescenceThicknessMinimum = 140;
   scalePlate.iridescenceThicknessMaximum = 520;
-  scalePlate.envMapIntensity = preset.envMapIntensity * 1.08;
+  scalePlate.envMapIntensity = preset.envMapIntensity * 1.04;
 
   accentTrim.color.set(colors.trim);
-  accentTrim.metalness = Math.max(0.92, preset.metalness);
-  accentTrim.roughness = clamp01(preset.roughness * 0.64 * rScale);
-  accentTrim.clearcoat = Math.min(1, preset.clearcoat * 1.25);
-  accentTrim.clearcoatRoughness = preset.clearcoatRoughness * 0.75;
+  accentTrim.metalness = Math.max(0.88, preset.metalness);
+  accentTrim.roughness = clamp01(preset.roughness * 0.78 * rScale);
+  accentTrim.clearcoat = Math.min(1, preset.clearcoat * 1.15);
+  accentTrim.clearcoatRoughness = preset.clearcoatRoughness * 0.85;
   accentTrim.anisotropy = preset.anisotropy;
   accentTrim.iridescence = clamp01(irid * 0.45);
   accentTrim.iridescenceIOR = preset.iridescenceIOR;
-  accentTrim.envMapIntensity = preset.envMapIntensity * 1.12;
+  accentTrim.envMapIntensity = preset.envMapIntensity * 1.08;
 
   underbelly.color.set(colors.underbelly);
-  underbelly.metalness = Math.max(0.86, preset.metalness - 0.04);
-  underbelly.roughness = clamp01(preset.roughness * 1.18 * rScale);
-  underbelly.clearcoat = preset.clearcoat * 0.42;
-  underbelly.clearcoatRoughness = Math.min(1, preset.clearcoatRoughness * 1.35);
-  underbelly.anisotropy = preset.anisotropy * 0.55;
-  underbelly.iridescence = clamp01(irid * 0.4);
-  underbelly.envMapIntensity = preset.envMapIntensity * 0.92;
+  underbelly.metalness = Math.max(0.85, preset.metalness - 0.04);
+  underbelly.roughness = clamp01(preset.roughness * 1.28 * rScale);
+  underbelly.clearcoat = preset.clearcoat * 0.25;
+  underbelly.clearcoatRoughness = Math.min(1, preset.clearcoatRoughness * 1.4);
+  underbelly.anisotropy = preset.anisotropy * 0.5;
+  underbelly.iridescence = clamp01(irid * 0.35);
+  underbelly.envMapIntensity = preset.envMapIntensity * 0.88;
 
   wingMembrane.color.set(colors.wingFoil);
-  wingMembrane.metalness = Math.max(0.85, preset.metalness - 0.05);
-  wingMembrane.roughness = clamp01(preset.roughness * 1.02 * rScale);
-  wingMembrane.clearcoat = 0.6;
-  wingMembrane.clearcoatRoughness = 0.13;
-  wingMembrane.sheen = 0.7;
-  wingMembrane.sheenRoughness = 0.28;
+  wingMembrane.metalness = 0.85;
+  wingMembrane.roughness = clamp01(preset.roughness * 1.55 * rScale);
+  wingMembrane.clearcoat = 0.16;
+  wingMembrane.clearcoatRoughness = 0.42;
+  wingMembrane.sheen = 0.75;
+  wingMembrane.sheenRoughness = 0.48;
   wingMembrane.sheenColor.set(colors.trim);
-  wingMembrane.iridescence = clamp01(Math.max(0.45, irid * 1.4 + 0.25));
-  wingMembrane.iridescenceIOR = Math.max(1.5, preset.iridescenceIOR);
+  wingMembrane.iridescence = clamp01(irid * 0.9 + 0.18);
+  wingMembrane.iridescenceIOR = Math.max(1.45, preset.iridescenceIOR);
   wingMembrane.iridescenceThicknessMinimum = 150;
   wingMembrane.iridescenceThicknessMaximum = 560;
-  wingMembrane.envMapIntensity = preset.envMapIntensity * 1.18;
+  wingMembrane.envMapIntensity = preset.envMapIntensity * 0.9;
 
   hornMetal.color.set(colors.horns);
-  hornMetal.metalness = Math.max(0.88, preset.metalness - 0.03);
-  hornMetal.roughness = clamp01(preset.roughness * 1.14 * rScale);
-  hornMetal.clearcoat = preset.clearcoat * 0.68;
-  hornMetal.clearcoatRoughness = preset.clearcoatRoughness * 1.05;
-  hornMetal.anisotropy = preset.anisotropy * 0.85;
-  hornMetal.iridescence = clamp01(irid * 0.55);
-  hornMetal.envMapIntensity = preset.envMapIntensity;
+  hornMetal.metalness = Math.max(0.85, preset.metalness - 0.04);
+  hornMetal.roughness = clamp01(preset.roughness * 1.2 * rScale);
+  hornMetal.clearcoat = preset.clearcoat * 0.55;
+  hornMetal.clearcoatRoughness = preset.clearcoatRoughness * 1.1;
+  hornMetal.anisotropy = preset.anisotropy * 0.8;
+  hornMetal.iridescence = clamp01(irid * 0.45);
+  hornMetal.envMapIntensity = preset.envMapIntensity * 0.95;
 
   clawMetal.color.set(colors.claws);
-  clawMetal.metalness = 0.98;
-  clawMetal.roughness = clamp01(Math.max(0.05, preset.roughness * 0.38 * rScale));
-  clawMetal.clearcoat = 0.78;
-  clawMetal.clearcoatRoughness = 0.05;
-  clawMetal.anisotropy = 0.92;
-  clawMetal.iridescence = clamp01(irid * 0.35);
-  clawMetal.envMapIntensity = preset.envMapIntensity * 1.25;
+  clawMetal.metalness = 0.96;
+  clawMetal.roughness = clamp01(Math.max(0.08, preset.roughness * 0.48 * rScale));
+  clawMetal.clearcoat = 0.65;
+  clawMetal.clearcoatRoughness = 0.08;
+  clawMetal.anisotropy = 0.9;
+  clawMetal.iridescence = clamp01(irid * 0.3);
+  clawMetal.envMapIntensity = preset.envMapIntensity * 1.15;
 
-  eyeIris.color.set(colors.forgeGlow);
-  eyeIris.emissive.set(colors.forgeGlow);
-  eyeIris.emissiveIntensity = forge * 1.45;
   eyeIris.metalness = 0.35;
   eyeIris.roughness = 0.14;
   eyeIris.clearcoat = 0.85;
 
-  eyeLens.envMapIntensity = preset.envMapIntensity * 1.3;
+  eyeLens.envMapIntensity = preset.envMapIntensity * 1.25;
 
-  forgeGlow.color.set(colors.forgeGlow);
-  forgeGlow.emissive.set(colors.forgeGlow);
-  forgeGlow.emissiveIntensity = forge;
-  forgeGlow.metalness = 0.55;
-  forgeGlow.roughness = 0.22;
+  forgeGlow.metalness = 0.35;
+  forgeGlow.roughness = 0.24;
+
+  applyFurnaceColor(materials);
 }
 
-/**
- * Builds all physical materials for the articulated metallic dragon.
- * Safely accepts `textures = null` for headless tests or fallback rendering.
- */
 export function createDragonMaterials(textures, presetKey = 'damascusGunmetal') {
   const resolvedKey = ALLOY_PRESETS[presetKey] ? presetKey : 'damascusGunmetal';
   const preset = ALLOY_PRESETS[resolvedKey];
@@ -631,27 +644,27 @@ export function createDragonMaterials(textures, presetKey = 'damascusGunmetal') 
       map: forged.map,
       normalMap: forged.normalMap,
       clearcoatNormalMap: forged.clearcoatNormalMap,
-      clearcoatNormalScale: new THREE.Vector2(0.45, 0.45),
+      clearcoatNormalScale: new THREE.Vector2(0.35, 0.35),
       roughnessMap: forged.roughnessMap,
       aoMap: forged.aoMap,
-      aoMapIntensity: 0.75,
+      aoMapIntensity: 0.92,
       iridescenceThicknessMap: forged.iridescenceThicknessMap,
     }),
-    normalScale: new THREE.Vector2(0.95, 0.95),
+    normalScale: new THREE.Vector2(1.05, 1.05),
   });
 
   const scalePlate = new THREE.MeshPhysicalMaterial({
     ...(forged && {
       map: forged.map,
       clearcoatNormalMap: forged.clearcoatNormalMap,
-      clearcoatNormalScale: new THREE.Vector2(0.35, 0.35),
+      clearcoatNormalScale: new THREE.Vector2(0.3, 0.3),
       iridescenceThicknessMap: forged.iridescenceThicknessMap,
     }),
     ...(scales && {
       normalMap: scales.normalMap,
       roughnessMap: scales.roughnessMap,
       aoMap: scales.aoMap,
-      aoMapIntensity: 0.92,
+      aoMapIntensity: 1.0,
     }),
     normalScale: new THREE.Vector2(1.25, 1.25),
   });
@@ -660,13 +673,13 @@ export function createDragonMaterials(textures, presetKey = 'damascusGunmetal') 
     ...(forged && {
       map: forged.map,
       clearcoatNormalMap: forged.clearcoatNormalMap,
-      clearcoatNormalScale: new THREE.Vector2(0.3, 0.3),
+      clearcoatNormalScale: new THREE.Vector2(0.25, 0.25),
     }),
     ...(filigree && {
       normalMap: filigree.normalMap,
       roughnessMap: filigree.roughnessMap,
       aoMap: filigree.aoMap,
-      aoMapIntensity: 0.85,
+      aoMapIntensity: 0.95,
     }),
     normalScale: new THREE.Vector2(1.05, 1.05),
   });
@@ -677,9 +690,9 @@ export function createDragonMaterials(textures, presetKey = 'damascusGunmetal') 
       normalMap: forged.normalMap,
       roughnessMap: forged.roughnessMap,
       aoMap: forged.aoMap,
-      aoMapIntensity: 0.8,
+      aoMapIntensity: 0.9,
     }),
-    normalScale: new THREE.Vector2(0.78, 0.78),
+    normalScale: new THREE.Vector2(0.85, 0.85),
   });
 
   const wingMembrane = new THREE.MeshPhysicalMaterial({
@@ -687,11 +700,13 @@ export function createDragonMaterials(textures, presetKey = 'damascusGunmetal') 
     ...(forged && {
       normalMap: forged.normalMap,
       clearcoatNormalMap: forged.clearcoatNormalMap,
-      clearcoatNormalScale: new THREE.Vector2(0.35, 0.35),
+      clearcoatNormalScale: new THREE.Vector2(0.28, 0.28),
       roughnessMap: forged.roughnessMap,
+      aoMap: forged.aoMap,
+      aoMapIntensity: 0.75,
       iridescenceThicknessMap: forged.iridescenceThicknessMap,
     }),
-    normalScale: new THREE.Vector2(0.62, 0.62),
+    normalScale: new THREE.Vector2(0.75, 0.75),
   });
 
   const hornMetal = new THREE.MeshPhysicalMaterial({
@@ -699,24 +714,26 @@ export function createDragonMaterials(textures, presetKey = 'damascusGunmetal') 
       normalMap: forged.normalMap,
       roughnessMap: forged.roughnessMap,
       aoMap: forged.aoMap,
-      aoMapIntensity: 0.72,
+      aoMapIntensity: 0.9,
     }),
-    normalScale: new THREE.Vector2(0.82, 0.82),
+    normalScale: new THREE.Vector2(0.95, 0.95),
   });
 
   const clawMetal = new THREE.MeshPhysicalMaterial({
     ...(forged && {
       normalMap: forged.normalMap,
       clearcoatNormalMap: forged.clearcoatNormalMap,
-      clearcoatNormalScale: new THREE.Vector2(0.25, 0.25),
+      clearcoatNormalScale: new THREE.Vector2(0.2, 0.2),
       roughnessMap: forged.roughnessMap,
     }),
     normalScale: new THREE.Vector2(0.45, 0.45),
   });
 
+  const pupilUniform = { value: 1.0 };
   const eyeIris = new THREE.MeshPhysicalMaterial({
     toneMapped: false,
   });
+  eyeIris.userData.pupilUniform = pupilUniform;
 
   const eyeLens = new THREE.MeshPhysicalMaterial({
     color: '#ffffff',
@@ -750,6 +767,8 @@ export function createDragonMaterials(textures, presetKey = 'damascusGunmetal') 
       roughnessScale: 1.0,
       iridescence: preset.iridescence,
       forgeIntensity: preset.forgeIntensity,
+      heatIntensity: 0.22,
+      pupilScale: 1.0,
     },
     dispose() {
       for (const key of MATERIAL_KEYS) {
@@ -762,9 +781,6 @@ export function createDragonMaterials(textures, presetKey = 'damascusGunmetal') 
   return materials;
 }
 
-/**
- * Switches the active forged-metal alloy preset across all dragon materials in place.
- */
 export function applyAlloyPreset(materials, presetKey) {
   if (!materials?._state) return;
   const resolvedKey = ALLOY_PRESETS[presetKey] ? presetKey : 'damascusGunmetal';
@@ -775,20 +791,38 @@ export function applyAlloyPreset(materials, presetKey) {
   applyMaterialState(materials);
 }
 
-/**
- * Live-updates roughness multiplier, heat-tempered iridescence, and forge emissive glow.
- */
 export function updateMaterialParams(materials, params = {}) {
   if (!materials?._state) return;
-  const { roughnessScale, iridescence, forgeIntensity } = params;
+  const { roughnessScale, iridescence, forgeIntensity, heatIntensity, pupilScale } = params;
+  let fullUpdate = false;
   if (typeof roughnessScale === 'number' && Number.isFinite(roughnessScale)) {
     materials._state.roughnessScale = Math.max(0.2, Math.min(2.5, roughnessScale));
+    fullUpdate = true;
   }
   if (typeof iridescence === 'number' && Number.isFinite(iridescence)) {
     materials._state.iridescence = clamp01(iridescence);
+    fullUpdate = true;
   }
   if (typeof forgeIntensity === 'number' && Number.isFinite(forgeIntensity)) {
     materials._state.forgeIntensity = Math.max(0, Math.min(6, forgeIntensity));
   }
-  applyMaterialState(materials);
+  if (typeof heatIntensity === 'number' && Number.isFinite(heatIntensity)) {
+    materials._state.heatIntensity = clamp01(heatIntensity);
+  }
+  if (typeof pupilScale === 'number' && Number.isFinite(pupilScale)) {
+    materials._state.pupilScale = Math.max(0.28, Math.min(1.25, pupilScale));
+  }
+  if (fullUpdate) applyMaterialState(materials);
+  else applyFurnaceColor(materials);
+}
+
+export function updateFurnaceAndEyes(materials, heatIntensity, pupilScale) {
+  if (!materials?._state) return;
+  if (typeof heatIntensity === 'number' && Number.isFinite(heatIntensity)) {
+    materials._state.heatIntensity = clamp01(heatIntensity);
+  }
+  if (typeof pupilScale === 'number' && Number.isFinite(pupilScale)) {
+    materials._state.pupilScale = Math.max(0.28, Math.min(1.25, pupilScale));
+  }
+  applyFurnaceColor(materials);
 }
