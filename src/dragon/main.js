@@ -4,7 +4,7 @@ import { ALLOY_PRESETS, createProceduralTextures, createDragonMaterials, applyAl
 import { createDragonRig } from './dragonRig.js';
 import { createBreathEffect } from './breathFx.js';
 import { createDragonController } from './dragonController.js';
-import { LIGHTING_PRESETS, createLightingAndStage } from './lighting.js';
+import { LIGHTING_PRESETS, createDarkFantasyEnvironment, getTerrainHeight, optimizeDragonShadowCasters } from './environment.js';
 import { QUALITY_MODES, createDragonRenderer } from './renderer.js';
 import { createDragonHud } from './hud.js';
 import { createDragonAudio } from './audio.js';
@@ -28,14 +28,17 @@ function boot() {
   const textures = createProceduralTextures(renderer.capabilities.getMaxAnisotropy());
   const materials = createDragonMaterials(textures, 'damascusGunmetal');
   const rig = createDragonRig(materials);
+  const syncScales = optimizeDragonShadowCasters(rig.root);
   scene.add(rig.root);
   const breath = createBreathEffect(scene);
+  breath.setTerrainHeightFn(getTerrainHeight);
   const audio = createDragonAudio();
-  const controller = createDragonController(rig, breath, materials, audio);
-  const lighting = createLightingAndStage(renderer, scene);
+  const lighting = createDarkFantasyEnvironment(renderer, scene);
+  const controller = createDragonController(rig, breath, materials, audio, lighting);
   let blenderLoadReport = null;
   loadBlenderAttachments(rig, materials).then((rep) => {
     blenderLoadReport = rep;
+    optimizeDragonShadowCasters(rig.root);
     if (window.__DRAGON_APP__) window.__DRAGON_APP__.blenderLoadReport = rep;
   });
 
@@ -43,7 +46,7 @@ function boot() {
   controls.enableDamping = true;
   controls.dampingFactor = 0.06;
   controls.minDistance = 0.52;
-  controls.maxDistance = 15;
+  controls.maxDistance = 24;
   controls.maxPolarAngle = Math.PI * 0.495;
   controls.target.set(0, 0.72, 0.15);
   controls.update();
@@ -114,7 +117,8 @@ function boot() {
   function onKeyUp(e) { controller.setKey(e.code, false); }
   function onPointerDown() { audio.unlock(); }
   function onPointerMove(e) {
-    if (cameraMode !== 'orbit') return;
+    if (e.target !== renderer.domElement) return;
+    if (cameraMode !== 'orbit' && cameraMode !== 'chase') return;
     const x = (e.clientX / window.innerWidth) * 2 - 1;
     const y = (e.clientY / window.innerHeight) * 2 - 1;
     controller.setLookTarget(x, y);
@@ -166,6 +170,11 @@ function boot() {
       camera.position.lerp(_desired, Math.min(1, dt * 2.5));
       camera.lookAt(_root.x, _root.y + 0.7, _root.z);
     }
+
+    const minCamY = getTerrainHeight(camera.position.x, camera.position.z) + 1.2;
+    if (camera.position.y < minCamY) {
+      camera.position.y = minCamY;
+    }
   }
 
   let last = performance.now();
@@ -176,13 +185,17 @@ function boot() {
     last = now;
     fps = fps * 0.9 + (1 / Math.max(dt, 0.001)) * 0.1;
     const tele = controller.update(dt);
+    syncScales();
     updateCamera(dt);
-    lighting.trackTarget(_root);
+    lighting.update(dt, _root);
     dr.render();
+    const rStats = dr.getRenderStats();
     hud.updateTelemetry({
       fps,
       width: dr.getResolutionInfo().width,
       height: dr.getResolutionInfo().height,
+      calls: rStats.calls,
+      triangles: rStats.triangles,
       mode: tele.mode,
       altitude: tele.altitude,
       speed: tele.speed,

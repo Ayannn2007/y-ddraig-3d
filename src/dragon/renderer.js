@@ -95,14 +95,23 @@ export function createDragonRenderer(canvas, scene, camera) {
 
   const composer = new EffectComposer(renderer, target);
   const renderPass = new RenderPass(scene, camera);
+  const sceneRenderStats = { calls: 0, triangles: 0, lines: 0, points: 0 };
+  const origRenderPass = renderPass.render.bind(renderPass);
+  renderPass.render = (ren, writeBuffer, readBuffer, deltaTime, maskActive) => {
+    origRenderPass(ren, writeBuffer, readBuffer, deltaTime, maskActive);
+    sceneRenderStats.calls = renderer.info.render.calls;
+    sceneRenderStats.triangles = renderer.info.render.triangles;
+    sceneRenderStats.lines = renderer.info.render.lines;
+    sceneRenderStats.points = renderer.info.render.points;
+  };
   // Threshold > 1.05 stops metallic specular glare from blooming white while igniting emissive/plasma
   // Soft-cap HDR peak inside luminosity high-pass so narrow metallic GGX fireflies cannot wash the screen
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.46, 0.2, 1.25);
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.45, 0.16, 1.48);
   if (bloomPass.materialHighPassFilter && bloomPass.materialHighPassFilter.fragmentShader) {
     bloomPass.materialHighPassFilter.fragmentShader =
       bloomPass.materialHighPassFilter.fragmentShader.replace(
         'vec4 texel = texture2D( tDiffuse, vUv );',
-        'vec4 texel = texture2D( tDiffuse, vUv );\n  texel.rgb = min(texel.rgb, vec3(2.15));',
+        'vec4 texel = texture2D( tDiffuse, vUv );\n  texel.rgb = min(texel.rgb, vec3(1.88));',
       );
     bloomPass.materialHighPassFilter.needsUpdate = true;
   }
@@ -185,12 +194,7 @@ export function createDragonRenderer(canvas, scene, camera) {
   }
 
   function getRenderStats() {
-    return {
-      calls: renderer.info.render.calls,
-      triangles: renderer.info.render.triangles,
-      lines: renderer.info.render.lines,
-      points: renderer.info.render.points,
-    };
+    return { ...sceneRenderStats };
   }
 
   function getResolutionInfo() {

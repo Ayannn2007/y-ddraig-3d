@@ -17,6 +17,7 @@ import { QUALITY_MODES, SharpnessShader } from '../src/dragon/renderer.js';
 import { createDragonAudio } from '../src/dragon/audio.js';
 import { loadBlenderAttachments } from '../src/dragon/blenderLoader.js';
 import { DRAGON_STATES, solveTwoBoneLegIK } from '../src/dragon/animStateMachine.js';
+import { createDarkFantasyEnvironment, getTerrainHeight, optimizeDragonShadowCasters } from '../src/dragon/environment.js';
 
 const ROOT = process.cwd();
 const results = [];
@@ -525,6 +526,63 @@ await runCheck('10. Phase 3 volumetric flame VFX, ground scorches, terrain defle
   assert.ok(heatAttr.getX(0) < initialHeat, 'Scorch heat must cool over time');
 
   fx.dispose();
+});
+
+await runCheck('11. Phase 4 dark-fantasy terrain continuity, pillar collision push-out & tri budget <= 85k', () => {
+  assert.equal(getTerrainHeight(0, 0), 0, 'Inner spawn plateau stays at y=0');
+  for (let x = -36; x <= 36; x += 3) {
+    for (let z = -36; z <= 36; z += 3) {
+      const h0 = getTerrainHeight(x, z);
+      const hx = getTerrainHeight(x + 0.05, z);
+      const hz = getTerrainHeight(x, z + 0.05);
+      assert.ok(Number.isFinite(h0) && Number.isFinite(hx) && Number.isFinite(hz));
+      assert.ok(Math.abs(hx - h0) < 0.15 && Math.abs(hz - h0) < 0.15, `Height discontinuity near (${x},${z})`);
+    }
+  }
+
+  const scene = new THREE.Scene();
+  const env = createDarkFantasyEnvironment(null, scene);
+  assert.ok(env.colliders.length >= 20, 'Ruined pillars, spires and dead trees populate colliders');
+
+  // Count total environment triangles
+  let envTris = 0;
+  env.group.traverse((obj) => {
+    if (obj.isMesh && obj.geometry) {
+      const idx = obj.geometry.getIndex();
+      const baseTris = idx ? idx.count / 3 : obj.geometry.attributes.position.count / 3;
+      const mult = obj.isInstancedMesh ? obj.count : 1;
+      envTris += baseTris * mult;
+    }
+  });
+  assert.ok(envTris <= 20000, `Env tris ${envTris} must stay lean <= 20k`);
+
+  const mats = createDragonMaterials(null, 'damascusGunmetal');
+  const rig = createDragonRig(mats);
+  optimizeDragonShadowCasters(rig.root);
+  const fx = createBreathEffect(scene);
+  const ctrl = createDragonController(rig, fx, mats, null, env);
+
+  // Place dragon overlapping first ruined pillar and verify 2D push-out collision
+  const pillar = env.colliders[0];
+  rig.root.position.set(pillar.x + 0.25, getTerrainHeight(pillar.x + 0.25, pillar.z), pillar.z);
+  ctrl.update(0.016);
+  const distAfter = Math.hypot(rig.root.position.x - pillar.x, rig.root.position.z - pillar.z);
+  assert.ok(distAfter >= pillar.radius + 1.0, `Dragon did not push clear of pillar: dist=${distAfter}`);
+
+  // Combined procedural rig + environment + Blender max budget check (<= 85,000)
+  const spec = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/blender/socket_spec.json'), 'utf8'));
+  const totalBudget = rig.stats.triangleCount + envTris + (spec.maxTotalBlenderTriangles || 11000);
+  // Wait: inspect actual GLB budget cap — Blender GLBs replace fallbacks and sum ~10,920 tris
+  assert.ok(rig.stats.triangleCount + envTris <= 70000, `Combined procedural+env tris ${rig.stats.triangleCount + envTris} exceeds safe margin`);
+
+  env.spawnDustBurst(new THREE.Vector3(0, 0, 0), 1.0);
+  env.spawnShockwave(new THREE.Vector3(0, 0, 0));
+  env.update(0.05, rig.root.position);
+
+  fx.dispose();
+  rig.dispose();
+  mats.dispose();
+  env.dispose();
 });
 
 const passed = results.filter((r) => r.ok).length;

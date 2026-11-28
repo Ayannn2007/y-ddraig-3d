@@ -49,6 +49,7 @@ export function createDragonHud(container, config) {
     return val;
   }
   const fpsVal = makeMetric('FPS', '--');
+  const callsVal = makeMetric('CALLS', '--');
   const resVal = makeMetric('RES', '---x---');
   const trisVal = makeMetric('TRIS', String(Math.round((cb.stats && cb.stats.triangleCount) || 0)));
   const scaleVal = makeMetric('SCALES', String((cb.stats && cb.stats.scaleInstanceCount) || 0));
@@ -244,13 +245,13 @@ export function createDragonHud(container, config) {
   }
   sOptics.appendChild(camSeg.seg);
 
-  const shortLightLabel = { forgeStudio: 'Forge', obsidianGallery: 'Obsidian', daylightSky: 'Daylight' };
+  const shortLightLabel = { stormRuins: 'Storm', forgeStudio: 'Ember', obsidianGallery: 'Moonlit' };
   const lightItems = Array.isArray(cb.lightingPresets) && cb.lightingPresets.length
     ? cb.lightingPresets.map((lp) => ({ id: lp.id, label: shortLightLabel[lp.id] || lp.label, title: lp.label }))
     : [
-        { id: 'forgeStudio', label: 'Forge', title: 'Forge Studio' },
-        { id: 'obsidianGallery', label: 'Obsidian', title: 'Obsidian Gallery' },
-        { id: 'daylightSky', label: 'Daylight', title: 'Daylight Sky' },
+        { id: 'stormRuins', label: 'Storm', title: 'Storm Ruins' },
+        { id: 'forgeStudio', label: 'Ember', title: 'Volcanic Ember' },
+        { id: 'obsidianGallery', label: 'Moonlit', title: 'Moonlit Obsidian' },
       ];
   const lightSeg = segmentedGroup(lightItems, lightItems[0].id, (id) => cb.onLightingChange && cb.onLightingChange(id));
   for (const item of lightItems) {
@@ -321,6 +322,8 @@ export function createDragonHud(container, config) {
   function updateTelemetry(t) {
     if (!t) return;
     if (t.fps != null) fpsVal.textContent = String(Math.round(t.fps));
+    if (t.calls != null) callsVal.textContent = String(Math.round(t.calls));
+    if (t.triangles != null && t.triangles > 0) trisVal.textContent = String(Math.round(t.triangles));
     if (t.width != null && t.height != null) resVal.textContent = t.width + '×' + t.height;
     if (t.speed != null) speedVal.textContent = Number(t.speed).toFixed(1);
     if (t.mode != null) {
