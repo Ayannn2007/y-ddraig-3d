@@ -502,7 +502,7 @@ export function createDragonRig(materials) {
     syncBatch(scaleBatch, entries.scales);
 
     if (torsoSpineEntries.length > 0) {
-      const activeSpine = torsoGroup.getObjectByName('blenderTorsoSpines') || fallbackSpineInst;
+      const activeSpine = root.getObjectByName('blenderTorsoSpines') || fallbackSpineInst;
       if (activeSpine && activeSpine.isInstancedMesh) {
         for (let i = 0; i < torsoSpineEntries.length; i++) {
           _m.multiplyMatrices(_invRoot, torsoSpineEntries[i].anchor.matrixWorld);
