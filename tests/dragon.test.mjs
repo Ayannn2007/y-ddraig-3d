@@ -1,0 +1,383 @@
+﻿import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as THREE from 'three';
+
+import {
+  ALLOY_PRESETS,
+  createDragonMaterials,
+  applyAlloyPreset,
+  updateMaterialParams,
+} from '../src/dragon/materials.js';
+import { createDragonRig } from '../src/dragon/dragonRig.js';
+import { createBreathEffect } from '../src/dragon/breathFx.js';
+import { createDragonController } from '../src/dragon/dragonController.js';
+import { QUALITY_MODES, SharpnessShader } from '../src/dragon/renderer.js';
+
+const ROOT = process.cwd();
+const results = [];
+
+function runCheck(name, fn) {
+  try {
+    fn();
+    results.push({ name, ok: true });
+    console.log(`PASS  ${name}`);
+  } catch (err) {
+    results.push({ name, ok: false, err });
+    console.error(`FAIL  ${name}`);
+    console.error(err);
+  }
+}
+
+function assertVec3Finite(v, label) {
+  assert.ok(
+    Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z),
+    `Expected finite coordinates for ${label}, got (${v.x}, ${v.y}, ${v.z})`,
+  );
+}
+
+function assertRigTransformsFinite(root, contextLabel) {
+  root.traverse((obj) => {
+    const tag = `${contextLabel}:${obj.name || obj.type}`;
+    assertVec3Finite(obj.position, `${tag}.position`);
+    assertVec3Finite(obj.rotation, `${tag}.rotation`);
+    assertVec3Finite(obj.scale, `${tag}.scale`);
+  });
+}
+
+runCheck('1. Required dragon studio files exist', () => {
+  const requiredFiles = [
+    'index.html',
+    'src/css/dragon.css',
+    'src/dragon/materials.js',
+    'src/dragon/dragonGeometry.js',
+    'src/dragon/dragonRig.js',
+    'src/dragon/breathFx.js',
+    'src/dragon/dragonController.js',
+    'src/dragon/lighting.js',
+    'src/dragon/renderer.js',
+    'src/dragon/hud.js',
+    'src/dragon/main.js',
+  ];
+
+  for (const relPath of requiredFiles) {
+    const absPath = path.join(ROOT, relPath);
+    assert.ok(fs.existsSync(absPath), `Missing required file: ${relPath}`);
+    const stat = fs.statSync(absPath);
+    assert.ok(stat.isFile() && stat.size > 0, `File is empty: ${relPath}`);
+  }
+});
+
+runCheck('2. Zero external HTTP/HTTPS CDN URLs in dragon assets', () => {
+  const dragonDir = path.join(ROOT, 'src/dragon');
+  const jsFiles = fs
+    .readdirSync(dragonDir)
+    .filter((name) => name.endsWith('.js'))
+    .map((name) => path.join('src/dragon', name));
+
+  const targetFiles = ['index.html', 'src/css/dragon.css', ...jsFiles];
+  const urlPattern = /https?:\/\/[^\s"'`)>]+/gi;
+
+  for (const relPath of targetFiles) {
+    const content = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+    const matches = content.match(urlPattern);
+    assert.equal(
+      matches,
+      null,
+      `Found external URL(s) in ${relPath}: ${matches ? matches.join(', ') : ''}`,
+    );
+  }
+});
+
+runCheck('3. ALLOY_PRESETS apply cleanly to createDragonMaterials(null) with metallic PBR', () => {
+  const presetKeys = Object.keys(ALLOY_PRESETS);
+  assert.ok(presetKeys.length >= 4, `Expected >= 4 alloy presets, found ${presetKeys.length}`);
+
+  const materials = createDragonMaterials(null);
+  const allMaterialKeys = [
+    'primaryArmor',
+    'scalePlate',
+    'accentTrim',
+    'underbelly',
+    'wingMembrane',
+    'hornMetal',
+    'clawMetal',
+    'eyeIris',
+    'eyeLens',
+    'forgeGlow',
+  ];
+  const metallicMaterialKeys = [
+    'primaryArmor',
+    'scalePlate',
+    'accentTrim',
+    'underbelly',
+    'wingMembrane',
+    'hornMetal',
+    'clawMetal',
+  ];
+
+  for (const key of allMaterialKeys) {
+    assert.ok(
+      materials[key] instanceof THREE.MeshPhysicalMaterial,
+      `Expected ${key} to be THREE.MeshPhysicalMaterial`,
+    );
+  }
+
+  for (const presetKey of presetKeys) {
+    applyAlloyPreset(materials, presetKey);
+    assert.equal(materials._state.presetKey, presetKey, `Preset key mismatch for ${presetKey}`);
+
+    for (const matKey of metallicMaterialKeys) {
+      const mat = materials[matKey];
+      assert.ok(
+        mat.metalness >= 0.85,
+        `Expected ${matKey}.metalness >= 0.85 for ${presetKey}, got ${mat.metalness}`,
+      );
+      assert.ok(
+        Number.isFinite(mat.roughness) && mat.roughness >= 0 && mat.roughness <= 1,
+        `Invalid roughness on ${matKey} for ${presetKey}: ${mat.roughness}`,
+      );
+    }
+  }
+
+  updateMaterialParams(materials, { roughnessScale: 0.8, iridescence: 0.6, forgeIntensity: 3.0 });
+  assert.equal(materials._state.iridescence, 0.6);
+  assert.equal(materials._state.forgeIntensity, 3.0);
+  materials.dispose();
+});
+
+runCheck('4. createDragonRig builds valid high-detail geometry, joints, wings, and >= 450 scales', () => {
+  const materials = createDragonMaterials(null);
+  const rig = createDragonRig(materials);
+
+  assert.ok(rig.neckJoints.length >= 7, `Expected >= 7 neck joints, got ${rig.neckJoints.length}`);
+  assert.ok(rig.tailJoints.length >= 14, `Expected >= 14 tail joints, got ${rig.tailJoints.length}`);
+  assert.equal(Object.keys(rig.legs).length, 4, 'Expected 4 articulated legs');
+  assert.ok(rig.wings.left && rig.wings.right, 'Expected left and right articulated wings');
+  assert.ok(
+    rig.stats.scaleInstanceCount >= 450,
+    `Expected >= 450 instanced 3D scales, got ${rig.stats.scaleInstanceCount}`,
+  );
+  assert.ok(
+    rig.stats.triangleCount >= 15000,
+    `Expected >= 15000 triangles, got ${rig.stats.triangleCount}`,
+  );
+
+  let meshCount = 0;
+  rig.root.traverse((obj) => {
+    if (!obj.isMesh) return;
+    meshCount++;
+    assert.ok(obj.geometry, `Mesh ${obj.name || '(unnamed)'} missing geometry`);
+
+    const pos = obj.geometry.attributes.position;
+    assert.ok(pos && pos.count > 0, `Mesh ${obj.name || '(unnamed)'} has empty positions`);
+    for (let i = 0; i < pos.array.length; i++) {
+      assert.ok(
+        Number.isFinite(pos.array[i]),
+        `Non-finite position vertex in ${obj.name || '(unnamed)'} at index ${i}`,
+      );
+    }
+
+    const norm = obj.geometry.attributes.normal;
+    if (norm) {
+      for (let i = 0; i < norm.array.length; i++) {
+        assert.ok(
+          Number.isFinite(norm.array[i]),
+          `Non-finite normal in ${obj.name || '(unnamed)'} at index ${i}`,
+        );
+      }
+    }
+
+    if (obj.isInstancedMesh) {
+      for (let i = 0; i < obj.instanceMatrix.array.length; i++) {
+        assert.ok(
+          Number.isFinite(obj.instanceMatrix.array[i]),
+          `Non-finite instance matrix in ${obj.name || '(unnamed)'} at index ${i}`,
+        );
+      }
+    }
+  });
+  assert.ok(meshCount > 0, 'Expected rig to contain meshes');
+
+  // Verify wing membranes deform dynamically when wing bones articulate
+  const leftMembranePos = rig.wings.left.membrane.geometry.attributes.position.array;
+  const beforeMembrane = Float32Array.from(leftMembranePos);
+  rig.wings.left.upperArm.rotation.z += 0.35;
+  rig.wings.left.forearm.rotation.z -= 0.45;
+  rig.updateWingMembranes();
+
+  let maxDelta = 0;
+  for (let i = 0; i < leftMembranePos.length; i++) {
+    assert.ok(Number.isFinite(leftMembranePos[i]), `Non-finite wing membrane vertex at ${i}`);
+    const d = Math.abs(leftMembranePos[i] - beforeMembrane[i]);
+    if (d > maxDelta) maxDelta = d;
+  }
+  assert.ok(maxDelta > 1e-3, `Expected wing membrane vertices to deform on articulation, maxDelta=${maxDelta}`);
+
+  rig.dispose();
+  materials.dispose();
+});
+
+runCheck('5. createDragonController flight, movement, boost, abilities, manual pose, and reset', () => {
+  const scene = new THREE.Scene();
+  const materials = createDragonMaterials(null);
+  const rig = createDragonRig(materials);
+  scene.add(rig.root);
+  const breathFx = createBreathEffect(scene);
+  const controller = createDragonController(rig, breathFx, materials);
+
+  assert.equal(controller.state.mode, 'perched');
+  controller.update(0.016);
+  assertRigTransformsFinite(rig.root, 'initial-perched');
+
+  // Transition to flight
+  controller.triggerAction('toggleFlight');
+  assert.equal(controller.state.mode, 'flight');
+  for (let i = 0; i < 45; i++) {
+    controller.update(0.016);
+  }
+  assert.ok(controller.state.altitude > 0.5, `Expected altitude > 0.5 in flight, got ${controller.state.altitude}`);
+  assert.ok(controller.state.flightBlend > 0.5, `Expected flightBlend > 0.5, got ${controller.state.flightBlend}`);
+  assertRigTransformsFinite(rig.root, 'flight-takeoff');
+
+  // Movement + turning + boost + climb
+  controller.setKey('KeyW', true);
+  controller.setKey('KeyA', true);
+  controller.setKey('ShiftLeft', true);
+  controller.setKey('Space', true);
+  for (let i = 0; i < 30; i++) {
+    controller.update(0.016);
+  }
+  assert.ok(controller.state.speed > 1.0, `Expected boosted flight speed > 1.0, got ${controller.state.speed}`);
+  assert.ok(controller.state.position.length() > 0.2, 'Expected dragon position to advance');
+  assert.ok(Math.abs(controller.state.yaw) > 0.05, 'Expected yaw to turn');
+  assertRigTransformsFinite(rig.root, 'flight-boost-turn');
+
+  controller.setKey('KeyW', false);
+  controller.setKey('KeyA', false);
+  controller.setKey('ShiftLeft', false);
+  controller.setKey('Space', false);
+
+  // Return to perched
+  controller.triggerAction('toggleFlight');
+  assert.equal(controller.state.mode, 'perched');
+  for (let i = 0; i < 60; i++) {
+    controller.update(0.016);
+  }
+  assert.ok(controller.state.flightBlend < 0.2, `Expected flightBlend to settle toward 0, got ${controller.state.flightBlend}`);
+  assertRigTransformsFinite(rig.root, 'landed-perched');
+
+  // Roar
+  controller.triggerAction('roar');
+  assert.equal(controller.state.isRoaring, true);
+  for (let i = 0; i < 20; i++) {
+    controller.update(0.016);
+  }
+  assert.ok(rig.headParts.jawGroup.rotation.x > 0.2, 'Expected jaw to open during roar');
+  assertRigTransformsFinite(rig.root, 'roar');
+
+  // Molten breath
+  controller.triggerAction('breath');
+  assert.equal(controller.state.isBreathing, true);
+  for (let i = 0; i < 15; i++) {
+    controller.update(0.016);
+  }
+  assert.ok(breathFx.light.intensity > 0.1, `Expected molten breath light intensity > 0.1, got ${breathFx.light.intensity}`);
+  assertRigTransformsFinite(rig.root, 'breath');
+
+  // Wing shield fold
+  controller.triggerAction('toggleWingFold');
+  assert.equal(controller.state.isWingFolded, true);
+  for (let i = 0; i < 30; i++) {
+    controller.update(0.016);
+  }
+  assert.ok(controller.state.wingFoldBlend > 0.5, `Expected wingFoldBlend > 0.5, got ${controller.state.wingFoldBlend}`);
+  assertRigTransformsFinite(rig.root, 'wing-fold');
+
+  // Manual pose overrides
+  controller.setManualPose({
+    enabled: true,
+    wingFold: 0.75,
+    jawOpen: 0.9,
+    neckPitch: 0.4,
+    neckYaw: -0.35,
+    tailCurl: 0.5,
+  });
+  for (let i = 0; i < 20; i++) {
+    controller.update(0.016);
+  }
+  assert.equal(controller.state.manualPose.enabled, true);
+  assert.ok(rig.headParts.jawGroup.rotation.x > 0.3, 'Expected manual jawOpen override to open jaw');
+  assertRigTransformsFinite(rig.root, 'manual-pose');
+
+  // Reset
+  controller.reset();
+  assert.equal(controller.state.mode, 'perched');
+  assert.equal(controller.state.position.x, 0);
+  assert.equal(controller.state.position.y, 0);
+  assert.equal(controller.state.position.z, 0);
+  assert.equal(controller.state.yaw, 0);
+  assert.equal(controller.state.pitch, 0);
+  assert.equal(controller.state.roll, 0);
+  assert.equal(controller.state.isRoaring, false);
+  assert.equal(controller.state.isBreathing, false);
+  assert.equal(controller.state.isWingFolded, false);
+  assert.equal(controller.state.manualPose.enabled, false);
+  assertRigTransformsFinite(rig.root, 'post-reset');
+
+  breathFx.dispose();
+  rig.dispose();
+  materials.dispose();
+});
+
+runCheck('6. QUALITY_MODES includes uhd4k and SharpnessShader defines GLSL + uStrength', () => {
+  assert.ok(QUALITY_MODES && QUALITY_MODES.uhd4k, 'QUALITY_MODES must include uhd4k');
+  assert.equal(QUALITY_MODES.uhd4k.id, 'uhd4k');
+  assert.match(QUALITY_MODES.uhd4k.label, /3840|4K/i);
+
+  assert.ok(SharpnessShader, 'SharpnessShader must be exported');
+  assert.ok(SharpnessShader.uniforms && SharpnessShader.uniforms.uStrength, 'SharpnessShader must define uStrength uniform');
+  assert.ok(
+    typeof SharpnessShader.uniforms.uStrength.value === 'number' &&
+      Number.isFinite(SharpnessShader.uniforms.uStrength.value),
+    'SharpnessShader.uniforms.uStrength.value must be a finite number',
+  );
+  assert.ok(
+    typeof SharpnessShader.vertexShader === 'string' &&
+      SharpnessShader.vertexShader.includes('void main()') &&
+      SharpnessShader.vertexShader.includes('gl_Position'),
+    'SharpnessShader.vertexShader must be valid GLSL',
+  );
+  assert.ok(
+    typeof SharpnessShader.fragmentShader === 'string' &&
+      SharpnessShader.fragmentShader.includes('void main()') &&
+      SharpnessShader.fragmentShader.includes('uStrength') &&
+      SharpnessShader.fragmentShader.includes('gl_FragColor'),
+    'SharpnessShader.fragmentShader must be valid GLSL referencing uStrength',
+  );
+});
+
+runCheck('7. Anatomy: wings are large and all four talons rest on the stage', () => {
+  const materials = createDragonMaterials(null);
+  const rig = createDragonRig(materials);
+  rig.updateWingMembranes();
+  rig.root.updateMatrixWorld(true);
+  const span = new THREE.Box3()
+    .expandByObject(rig.wings.left.root, true)
+    .union(new THREE.Box3().expandByObject(rig.wings.right.root, true))
+    .getSize(new THREE.Vector3()).x;
+  assert.ok(span >= 2.8, `Wingspan too small: ${span.toFixed(2)}`);
+  for (const [name, leg] of Object.entries(rig.legs)) {
+    const sole = new THREE.Box3().setFromObject(leg.foot, true).min.y;
+    assert.ok(Math.abs(sole) < 0.08, `${name} talons are off the stage: y=${sole.toFixed(2)}`);
+  }
+  rig.dispose();
+  materials.dispose();
+});
+
+const passed = results.filter((r) => r.ok).length;
+const failed = results.length - passed;
+console.log(`\n[dragon.test] ${passed}/${results.length} checks passed.`);
+if (failed > 0) {
+  process.exit(1);
+}
