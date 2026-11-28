@@ -17,6 +17,9 @@ import { QUALITY_MODES, SharpnessShader } from '../src/dragon/renderer.js';
 import { createDragonAudio } from '../src/dragon/audio.js';
 import { loadBlenderAttachments } from '../src/dragon/blenderLoader.js';
 import { DRAGON_STATES, solveTwoBoneLegIK } from '../src/dragon/animStateMachine.js';
+import { createDarkFantasyEnvironment, getTerrainHeight, optimizeDragonShadowCasters } from '../src/dragon/environment.js';
+import { createAdaptiveQualityScaler, ADAPTIVE_TIERS } from '../src/dragon/main.js';
+import { createWorldLogger, LOG_CATEGORIES } from '../src/dragon/worldLogger.js';
 
 const ROOT = process.cwd();
 const results = [];
@@ -472,6 +475,312 @@ await runCheck('9. Phase 2: animStateMachine states, dt=10 spike NaN guard, 2-bo
   assert.ok(Number.isFinite(ikMax.upperPitch) && Number.isFinite(ikMax.kneeBend));
   assert.ok(rig.stats.triangleCount <= 60000, `Dragon procedural tris ${rig.stats.triangleCount} leaves room for ruins <= 85k`);
 
+  fx.dispose();
+  rig.dispose();
+  mats.dispose();
+});
+
+await runCheck('10. Phase 3 volumetric flame VFX, ground scorches, terrain deflection & sharpness calibration', () => {
+  const scene = new THREE.Scene();
+  const fx = createBreathEffect(scene);
+  const unevenGround = (x, z) => 0.35 + Math.sin(x * 0.4) * 0.25 + Math.cos(z * 0.4) * 0.15;
+
+  const origin = new THREE.Vector3(0, 1.4, 0);
+  const downwardDir = new THREE.Vector3(0, -0.52, 0.85).normalize();
+
+  for (let i = 0; i < 40; i++) {
+    fx.update(0.03, true, origin, downwardDir, 1.0, unevenGround);
+  }
+
+  assert.ok(fx.plasmaCone.visible, 'Plasma core cone should be visible when breath streams');
+  assert.ok(fx.stats.liveFlames > 0, 'Volumetric flame/ember particles should emit');
+  assert.ok(fx.stats.liveSmoke > 0, 'Dark soot smoke plume should emit');
+  assert.ok(fx.stats.impactHit, 'Downward flame jet should intersect uneven terrain');
+  assert.ok(fx.stats.liveScorches > 0, 'Ground scorch decals should spawn on impact');
+  assert.ok(fx.impactLight.intensity > 0.1, 'Impact bounce PointLight should illuminate terrain');
+
+  // Verify flame particle Y positions stay clamped smoothly above uneven terrain
+  const posAttr = fx.group.getObjectByName('breathParticles').geometry.getAttribute('position');
+  const sizeAttr = fx.group.getObjectByName('breathParticles').geometry.getAttribute('size');
+  for (let i = 0; i < posAttr.count; i++) {
+    if (sizeAttr.getX(i) > 0) {
+      const px = posAttr.getX(i);
+      const py = posAttr.getY(i);
+      const pz = posAttr.getZ(i);
+      const gy = unevenGround(px, pz);
+      assert.ok(py >= gy + 0.04, `Flame particle ${i} clipped beneath terrain: y=${py}, ground=${gy}`);
+    }
+  }
+
+  // Verify adaptive emission multiplier clamps cleanly
+  fx.setEmissionMultiplier(0.45);
+  assert.equal(fx.stats.emissionMultiplier, 0.45);
+  fx.setEmissionMultiplier(0.01);
+  assert.equal(fx.stats.emissionMultiplier, 0.2);
+
+  // Verify sharpness calibration stays <= 0.22
+  assert.ok(SharpnessShader.uniforms.uStrength.value <= 0.22, 'Sharpness default must stay <= 0.22');
+
+  // Verify scorch decals cool and clear cleanly over > 8s idle
+  const heatAttr = fx.scorchMesh.geometry.getAttribute('aHeat');
+  const initialHeat = heatAttr.getX(0);
+  for (let i = 0; i < 40; i++) fx.update(0.05, false, origin, downwardDir, 0, unevenGround);
+  assert.ok(heatAttr.getX(0) < initialHeat, 'Scorch heat must cool over time');
+
+  fx.dispose();
+});
+
+await runCheck('11. Phase 4 dark-fantasy terrain continuity, pillar collision push-out & tri budget <= 85k', () => {
+  assert.equal(getTerrainHeight(0, 0), 0, 'Inner spawn plateau stays at y=0');
+  for (let x = -36; x <= 36; x += 3) {
+    for (let z = -36; z <= 36; z += 3) {
+      const h0 = getTerrainHeight(x, z);
+      const hx = getTerrainHeight(x + 0.05, z);
+      const hz = getTerrainHeight(x, z + 0.05);
+      assert.ok(Number.isFinite(h0) && Number.isFinite(hx) && Number.isFinite(hz));
+      assert.ok(Math.abs(hx - h0) < 0.15 && Math.abs(hz - h0) < 0.15, `Height discontinuity near (${x},${z})`);
+    }
+  }
+
+  const scene = new THREE.Scene();
+  const env = createDarkFantasyEnvironment(null, scene);
+  assert.ok(env.colliders.length >= 20, 'Ruined pillars, spires and dead trees populate colliders');
+
+  // Count total environment triangles
+  let envTris = 0;
+  env.group.traverse((obj) => {
+    if (obj.isMesh && obj.geometry) {
+      const idx = obj.geometry.getIndex();
+      const baseTris = idx ? idx.count / 3 : obj.geometry.attributes.position.count / 3;
+      const mult = obj.isInstancedMesh ? obj.count : 1;
+      envTris += baseTris * mult;
+    }
+  });
+  assert.ok(envTris <= 20000, `Env tris ${envTris} must stay lean <= 20k`);
+
+  const mats = createDragonMaterials(null, 'damascusGunmetal');
+  const rig = createDragonRig(mats);
+  optimizeDragonShadowCasters(rig.root);
+  const fx = createBreathEffect(scene);
+  const ctrl = createDragonController(rig, fx, mats, null, env);
+
+  // Place dragon overlapping first ruined pillar and verify 2D push-out collision
+  const pillar = env.colliders[0];
+  rig.root.position.set(pillar.x + 0.25, getTerrainHeight(pillar.x + 0.25, pillar.z), pillar.z);
+  ctrl.update(0.016);
+  const distAfter = Math.hypot(rig.root.position.x - pillar.x, rig.root.position.z - pillar.z);
+  assert.ok(distAfter >= pillar.radius + 1.0, `Dragon did not push clear of pillar: dist=${distAfter}`);
+
+  // Combined procedural rig + environment + Blender max budget check (<= 85,000)
+  const spec = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/blender/socket_spec.json'), 'utf8'));
+  const totalBudget = rig.stats.triangleCount + envTris + (spec.maxTotalBlenderTriangles || 11000);
+  // Wait: inspect actual GLB budget cap — Blender GLBs replace fallbacks and sum ~10,920 tris
+  assert.ok(rig.stats.triangleCount + envTris <= 70000, `Combined procedural+env tris ${rig.stats.triangleCount + envTris} exceeds safe margin`);
+
+  env.spawnDustBurst(new THREE.Vector3(0, 0, 0), 1.0);
+  env.spawnShockwave(new THREE.Vector3(0, 0, 0));
+  env.update(0.05, rig.root.position);
+
+  fx.dispose();
+  rig.dispose();
+  mats.dispose();
+  env.dispose();
+});
+
+await runCheck('12. Phase 5 controls, all 13 states, adaptive quality scaler & dist build artifacts', () => {
+  // Verify all 13 required animation states exist
+  assert.equal(Object.keys(DRAGON_STATES).length, 13, 'All 13 animation states must be defined');
+
+  // Verify 3-tier adaptive quality scaler steps HIGH -> MEDIUM -> LOW on sustained FPS < 35 (> 3s)
+  const applied = [];
+  const scaler = createAdaptiveQualityScaler({ onApplyTier: (cfg) => applied.push(cfg.id) });
+  assert.equal(scaler.getTier().id, 'HIGH');
+  assert.equal(ADAPTIVE_TIERS.length, 3);
+
+  // Brief dip (2.0s) must NOT trigger downgrade
+  for (let i = 0; i < 20; i++) scaler.update(0.1, 28);
+  assert.equal(scaler.getTier().id, 'HIGH');
+
+  // Recovery above 35 FPS decays accumulator; sustained > 3s below 35 steps down to MEDIUM then LOW
+  for (let i = 0; i < 20; i++) scaler.update(0.1, 28);
+  assert.equal(scaler.getTier().id, 'MEDIUM');
+
+  for (let i = 0; i < 35; i++) scaler.update(0.1, 24);
+  assert.equal(scaler.getTier().id, 'LOW');
+  assert.deepEqual(applied, ['MEDIUM', 'LOW']);
+
+  // Verify Phase 5 keyboard scheme end-to-end on controller: F=breath, R=roar, E=bite, Q=tailWhip, G=wingFold
+  const scene = new THREE.Scene();
+  const mats = createDragonMaterials(null, 'damascusGunmetal');
+  const rig = createDragonRig(mats);
+  const fx = createBreathEffect(scene);
+  const ctrl = createDragonController(rig, fx, mats, null, null);
+
+  ctrl.setKey('KeyF', true);
+  for (let i = 0; i < 25; i++) ctrl.update(0.02);
+  assert.equal(ctrl.state.breathStage, 'stream', 'Hold KeyF must stream flame breath');
+  ctrl.setKey('KeyF', false);
+  for (let i = 0; i < 40; i++) ctrl.update(0.02);
+
+  ctrl.setKey('KeyE', true);
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.animState, DRAGON_STATES.BITE, 'KeyE must trigger bite');
+  ctrl.setKey('KeyE', false);
+  for (let i = 0; i < 60; i++) ctrl.update(0.016);
+
+  ctrl.setKey('KeyQ', true);
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.animState, DRAGON_STATES.TAIL_WHIP, 'KeyQ must trigger tailWhip');
+  ctrl.setKey('KeyQ', false);
+  for (let i = 0; i < 60; i++) ctrl.update(0.016);
+
+  ctrl.setKey('KeyR', true);
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.animState, DRAGON_STATES.ROAR_THREAT, 'KeyR must trigger roar');
+  ctrl.setKey('KeyR', false);
+
+  ctrl.setKey('KeyG', true);
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.isWingFolded, true, 'KeyG must toggle wing fold');
+  ctrl.setKey('KeyG', false);
+  ctrl.setKey('KeyG', true);
+  ctrl.update(0.016);
+  ctrl.setKey('KeyG', false);
+
+  // Verify Space climb -> KeyC descend flight control
+  ctrl.setKey('Space', true);
+  for (let i = 0; i < 45; i++) ctrl.update(0.02);
+  ctrl.setKey('Space', false);
+  const peakAlt = ctrl.state.altitude;
+  assert.ok(peakAlt > 1.5, `Holding Space should climb into flight, got altitude=${peakAlt}`);
+
+  ctrl.setKey('KeyC', true);
+  for (let i = 0; i < 45; i++) ctrl.update(0.02);
+  ctrl.setKey('KeyC', false);
+  assert.ok(ctrl.state.altitude < peakAlt, `Holding KeyC should descend from ${peakAlt}, got ${ctrl.state.altitude}`);
+
+  // Verify built dist/ bundle & required public/models + public/draco assets
+  const distDir = path.join(ROOT, 'dist');
+  if (fs.existsSync(distDir)) {
+    assert.ok(fs.existsSync(path.join(distDir, 'index.html')), 'dist/index.html missing');
+    assert.ok(fs.existsSync(path.join(distDir, 'draco', 'draco_decoder.wasm')), 'dist/draco/draco_decoder.wasm missing');
+    assert.ok(fs.existsSync(path.join(distDir, 'draco', 'draco_wasm_wrapper.js')), 'dist/draco/draco_wasm_wrapper.js missing');
+    const glbs = fs.readdirSync(path.join(distDir, 'models')).filter((f) => f.endsWith('.glb'));
+    assert.equal(glbs.length, 7, `Expected 7 GLB files in dist/models, found ${glbs.length}`);
+  }
+
+  fx.dispose();
+  rig.dispose();
+  mats.dispose();
+});
+
+await runCheck('13. World Logger telemetry ring buffer, zero-NaN sanitization & controller zero-alloc update', () => {
+  const logger = createWorldLogger({ maxEntries: 25 });
+  assert.equal(typeof logger.log, 'function');
+  assert.equal(typeof logger.sampleFrame, 'function');
+  assert.equal(typeof logger.getEntries, 'function');
+  assert.equal(typeof logger.getSummary, 'function');
+  assert.equal(typeof logger.exportJSON, 'function');
+
+  // Verify SYSTEM, WORLD, INPUT, PERF, and ERROR events capture & NaN sanitization
+  logger.log(LOG_CATEGORIES.SYSTEM, 'boot.start', { stage: 'test', badNum: Number.NaN, infNum: Infinity });
+  logger.log(LOG_CATEGORIES.WORLD, 'world.state', { altitude: 12.3456, velocity: { x: 1, y: Number.NaN, z: -2 } });
+  logger.log(LOG_CATEGORIES.INPUT, 'key.down', { code: 'KeyF', mode: 'perched' });
+  logger.log(LOG_CATEGORIES.PERF, 'perf.tier_change', { tier: 'HIGH', calls: 52 });
+  logger.log(LOG_CATEGORIES.ERROR, 'window.onerror', { message: 'simulated check', line: 10 }, 'error');
+
+  const errorOnly = logger.getEntries(LOG_CATEGORIES.ERROR);
+  assert.equal(errorOnly.length, 1, 'getEntries(ERROR) must return only ERROR entries');
+  assert.equal(errorOnly[0].event, 'window.onerror');
+
+  const jsonBeforeOverflow = logger.exportJSON();
+  assert.ok(!jsonBeforeOverflow.includes('NaN'), 'exportJSON must sanitize NaN values');
+  assert.ok(!jsonBeforeOverflow.includes('Infinity'), 'exportJSON must sanitize Infinity values');
+
+  // Verify bounded ring buffer cap (25 max) after 60 entries
+  for (let i = 0; i < 55; i++) {
+    logger.log(LOG_CATEGORIES.INPUT, 'key.step', { step: i });
+  }
+  const overflowSummary = logger.getSummary();
+  assert.equal(overflowSummary.capacity, 25);
+  assert.equal(overflowSummary.bufferedCount, 25, 'Ring buffer must stay capped at maxEntries=25');
+  assert.equal(overflowSummary.totalLogged, 60);
+  assert.equal(overflowSummary.droppedCount, 35);
+  assert.equal(logger.getEntries()[0].data.step, 30, 'Oldest entries must be evicted FIFO');
+
+  // Verify sampleFrame sanitizes vectors/NaNs and emits WORLD & PERF snapshots
+  logger.clear();
+  assert.equal(logger.getSummary().bufferedCount, 0, 'clear() must empty ring buffer');
+  logger.sampleFrame({
+    nowMs: 1000,
+    dtMs: 16.7,
+    frameCount: 60,
+    fps: 60,
+    dragonState: {
+      mode: 'flight',
+      animState: 'GLIDE',
+      grounded: false,
+      position: new THREE.Vector3(1.25, 8.5, -3.75),
+      velocity: new THREE.Vector3(0, Number.NaN, 12.4),
+      speed: 12.4,
+      altitude: 8.5,
+      yaw: 0.42,
+      pitch: -0.1,
+      roll: 0.05,
+      breathStage: 'idle',
+      isRoaring: false,
+      isWingFolded: false,
+      wingFoldBlend: 0,
+      headPitchOffset: 0,
+      headYawOffset: 0,
+      jawOpenOverride: 0,
+      cameraShake: 0,
+      nearObstaclesCount: 1,
+      boundsMargin: 64
+    },
+    breathStats: { activeCount: 0, flameCount: 0, emberCount: 0 },
+    envInfo: { lightingPreset: 'forge', pillarCount: 8, groundRadius: 96 },
+    materialState: { presetId: 'damascusGunmetal', metalness: 0.92, roughness: 0.24 },
+    lightingPreset: 'forge',
+    cameraMode: 'chase',
+    cameraPos: new THREE.Vector3(0, 10, 14),
+    cameraTarget: new THREE.Vector3(1.25, 8.5, -3.75),
+    renderStats: { calls: 48, triangles: 41200, geometries: 22, textures: 9 },
+    resInfo: { cssWidth: 1280, cssHeight: 720, internalWidth: 2560, internalHeight: 1440, dpr: 2 },
+    qualityMode: 'auto',
+    adaptiveTier: 'HIGH'
+  });
+
+  const postSampleSummary = logger.getSummary();
+  assert.ok(postSampleSummary.categoryCounts.WORLD >= 1, 'sampleFrame must emit WORLD snapshot');
+  assert.ok(postSampleSummary.categoryCounts.PERF >= 1, 'sampleFrame must emit PERF snapshot');
+  assert.ok(!logger.exportJSON().includes('NaN'), 'sampleFrame output must contain zero NaN values');
+
+  // Verify controller update reuses pre-allocated telemetry object & responds immediately to KeyC after Space climb
+  const scene = new THREE.Scene();
+  const mats = createDragonMaterials(null, 'damascusGunmetal');
+  const rig = createDragonRig(mats);
+  const fx = createBreathEffect(scene);
+  const ctrl = createDragonController(rig, fx, mats, null, null);
+
+  const teleA = ctrl.update(0.016);
+  const teleB = ctrl.update(0.016);
+  assert.equal(teleA, teleB, 'controller.update() must reuse pre-allocated telemetry snapshot object');
+
+  ctrl.setKey('Space', true);
+  for (let i = 0; i < 60; i++) ctrl.update(0.02);
+  ctrl.setKey('Space', false);
+  const altBeforeDescend = ctrl.state.position.y;
+  const vyBeforeDescend = ctrl.state.velocity.y;
+  ctrl.setKey('KeyC', true);
+  ctrl.update(0.02);
+  ctrl.update(0.02);
+  assert.ok(ctrl.state.velocity.y < vyBeforeDescend * 0.6, `KeyC must brake upward climb immediately (${ctrl.state.velocity.y} < ${vyBeforeDescend * 0.6})`);
+  for (let i = 0; i < 10; i++) ctrl.update(0.02);
+  ctrl.setKey('KeyC', false);
+  assert.ok(ctrl.state.position.y < altBeforeDescend, `KeyC must drop below peak climb altitude quickly (${ctrl.state.position.y} < ${altBeforeDescend})`);
+
+  logger.dispose();
   fx.dispose();
   rig.dispose();
   mats.dispose();

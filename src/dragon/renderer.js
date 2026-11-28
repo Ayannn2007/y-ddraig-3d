@@ -21,7 +21,7 @@ export const SharpnessShader = {
   uniforms: {
     tDiffuse: { value: null },
     uResolution: { value: new THREE.Vector2(1920, 1080) },
-    uStrength: { value: 0.34 },
+    uStrength: { value: 0.18 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -65,36 +65,59 @@ export const SharpnessShader = {
 /**
  * Creates the 4K-capable WebGLRenderer and MSAA HDR EffectComposer pipeline.
  */
-export function createDragonRenderer(canvas, scene, camera) {
+export function createDragonRenderer(canvas, scene, camera, options = {}) {
+  const coarse = Boolean(options.coarse); // phones: no MSAA, DPR capped by the caller
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: !coarse,
     powerPreference: 'high-performance',
     preserveDrawingBuffer: true,
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.AgXToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const isWebGL2 = renderer.capabilities.isWebGL2;
   const maxTex = renderer.capabilities.maxTextureSize || 4096;
+  const maxSamples = coarse ? 0 : Math.min(4, renderer.capabilities.maxSamples || 0);
 
   let width = 1280;
   let height = 720;
   let lastCssWidth = 1280;
   let lastCssHeight = 720;
   let quality = 'auto';
+  const dprCeiling = Number(options.maxDpr) > 0 ? Number(options.maxDpr) : 2.0;
+  let adaptiveMaxDpr = dprCeiling;
 
   const target = new THREE.WebGLRenderTarget(width, height, {
     type: THREE.HalfFloatType,
-    samples: isWebGL2 ? 4 : 0,
+    samples: isWebGL2 ? maxSamples : 0,
   });
 
   const composer = new EffectComposer(renderer, target);
   const renderPass = new RenderPass(scene, camera);
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.045, 0.15, 3.2);
+  const sceneRenderStats = { calls: 0, triangles: 0, lines: 0, points: 0 };
+  const origRenderPass = renderPass.render.bind(renderPass);
+  renderPass.render = (ren, writeBuffer, readBuffer, deltaTime, maskActive) => {
+    origRenderPass(ren, writeBuffer, readBuffer, deltaTime, maskActive);
+    sceneRenderStats.calls = renderer.info.render.calls;
+    sceneRenderStats.triangles = renderer.info.render.triangles;
+    sceneRenderStats.lines = renderer.info.render.lines;
+    sceneRenderStats.points = renderer.info.render.points;
+  };
+  // Threshold > 1.05 stops metallic specular glare from blooming white while igniting emissive/plasma
+  // Soft-cap HDR peak inside luminosity high-pass so narrow metallic GGX fireflies cannot wash the screen
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.45, 0.14, 1.56);
+  if (bloomPass.materialHighPassFilter && bloomPass.materialHighPassFilter.fragmentShader) {
+    bloomPass.materialHighPassFilter.fragmentShader =
+      bloomPass.materialHighPassFilter.fragmentShader.replace(
+        'vec4 texel = texture2D( tDiffuse, vUv );',
+        'vec4 texel = texture2D( tDiffuse, vUv );\n  texel.rgb = min(texel.rgb, vec3(1.66));',
+      );
+    bloomPass.materialHighPassFilter.needsUpdate = true;
+  }
   const outputPass = new OutputPass();
   const sharpnessPass = new ShaderPass(SharpnessShader);
 
@@ -109,11 +132,16 @@ export function createDragonRenderer(canvas, scene, camera) {
     return { w, h };
   }
 
-  function applyBufferSize(bufferWidth, bufferHeight, updateStyle) {
+  function applyBufferSize(bufferWidth, bufferHeight) {
     width = Math.max(1, Math.round(bufferWidth));
     height = Math.max(1, Math.round(bufferHeight));
     renderer.setPixelRatio(1);
-    renderer.setSize(width, height, updateStyle);
+    // Keep canvas CSS box viewport-locked (100% via CSS) even when internal buffer scales by DPR or UHD4K
+    renderer.setSize(width, height, false);
+    if (canvas && canvas.style) {
+      canvas.style.width = '';
+      canvas.style.height = '';
+    }
     composer.setSize(width, height);
     bloomPass.resolution.set(width, height);
     sharpnessPass.uniforms.uResolution.value.set(width, height);
@@ -124,12 +152,12 @@ export function createDragonRenderer(canvas, scene, camera) {
     lastCssHeight = Math.max(1, cssHeight);
     if (quality === 'uhd4k') {
       const { w, h } = getUHD4KDimensions();
-      applyBufferSize(w, h, false);
+      applyBufferSize(w, h);
       return;
     }
     const deviceDpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-    const dpr = quality === 'ultra' ? Math.max(deviceDpr, 2) : Math.min(deviceDpr, 2);
-    applyBufferSize(lastCssWidth * dpr, lastCssHeight * dpr, true);
+    const dpr = quality === 'ultra' ? Math.max(deviceDpr, 2) : Math.min(deviceDpr, adaptiveMaxDpr);
+    applyBufferSize(lastCssWidth * dpr, lastCssHeight * dpr);
   }
 
   function setQuality(mode) {
@@ -140,7 +168,7 @@ export function createDragonRenderer(canvas, scene, camera) {
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
       }
-      applyBufferSize(w, h, false);
+      applyBufferSize(w, h);
     } else {
       if (camera && camera.isPerspectiveCamera && lastCssHeight > 0) {
         camera.aspect = lastCssWidth / lastCssHeight;
@@ -155,11 +183,34 @@ export function createDragonRenderer(canvas, scene, camera) {
   }
 
   function setSharpness(value) {
-    sharpnessPass.uniforms.uStrength.value = value;
+    sharpnessPass.uniforms.uStrength.value = Math.min(0.22, Math.max(0, Number(value) || 0));
   }
 
   function setBloom(value) {
     bloomPass.strength = value;
+  }
+
+  function setBloomThreshold(value) {
+    bloomPass.threshold = Math.max(1.06, Number(value) || 1.12);
+  }
+
+  function setMaxDpr(dpr) {
+    adaptiveMaxDpr = Math.min(dprCeiling, Math.max(0.75, Number(dpr) || dprCeiling));
+    if (quality === 'auto') {
+      setSize(lastCssWidth, lastCssHeight);
+    }
+  }
+
+  function getRenderStats() {
+    const mem = renderer.info.memory;
+    return {
+      calls: sceneRenderStats.calls,
+      triangles: sceneRenderStats.triangles,
+      lines: sceneRenderStats.lines,
+      points: sceneRenderStats.points,
+      geometries: mem ? mem.geometries : 0,
+      textures: mem ? mem.textures : 0,
+    };
   }
 
   function getResolutionInfo() {
@@ -218,12 +269,17 @@ export function createDragonRenderer(canvas, scene, camera) {
   return {
     renderer,
     composer,
+    bloomPass,
+    sharpnessPass,
     setSize,
     setQuality,
     setExposure,
     setSharpness,
     setBloom,
+    setBloomThreshold,
+    setMaxDpr,
     getResolutionInfo,
+    getRenderStats,
     capture4KSnapshot,
     render,
     dispose,

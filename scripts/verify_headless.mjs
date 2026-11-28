@@ -129,7 +129,19 @@ async function verifyPage(targetUrl, isMobile = false) {
   // Wait 4 seconds for assets & render to settle
   await wait(4500);
 
-  // Evaluate canvas and overflow
+  // Exercise real keyboard inputs + toggle World Log overlay via CDP
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyF', key: 'f', windowsVirtualKeyCode: 70 });
+  await wait(450);
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyF', key: 'f', windowsVirtualKeyCode: 70 });
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyR', key: 'r', windowsVirtualKeyCode: 82 });
+  await wait(80);
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyR', key: 'r', windowsVirtualKeyCode: 82 });
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyL', key: 'l', windowsVirtualKeyCode: 76 });
+  await wait(80);
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyL', key: 'l', windowsVirtualKeyCode: 76 });
+  await wait(450);
+
+  // Evaluate canvas, world telemetry logger & overflow
   const evalCanvas = await send('Runtime.evaluate', {
     expression: `(() => {
       const canvas = document.getElementById('dragon-canvas');
@@ -155,16 +167,39 @@ async function verifyPage(targetUrl, isMobile = false) {
       const innerWidth = window.innerWidth;
       const horizontalOverflow = scrollWidth > innerWidth;
       const app = window.__DRAGON_APP__;
+      const worldLog = window.__WORLD_LOG__;
+      const logSummary = worldLog ? worldLog.getSummary() : null;
+      const logJson = worldLog ? worldLog.exportJSON(false) : '';
+      const logDrawer = document.querySelector('.hud-log-drawer');
+      const logDrawerRect = logDrawer ? logDrawer.getBoundingClientRect() : null;
+      const renderStats = app && app.dr && app.dr.getRenderStats
+        ? app.dr.getRenderStats()
+        : null;
+      const resInfo = app && app.dr && app.dr.getResolutionInfo
+        ? app.dr.getResolutionInfo()
+        : null;
+      const worldLogSummary = logSummary;
+      const worldLogErrors = worldLog ? worldLog.getEntries('ERROR') : [];
       return {
         found: true,
         width: rect.width,
         height: rect.height,
+        cssFitsViewport: rect.width <= innerWidth + 1 && rect.height <= window.innerHeight + 1,
+        bufferWidth: canvas.width,
+        bufferHeight: canvas.height,
         hasGl,
         nonZeroPixels,
         scrollWidth,
         innerWidth,
         horizontalOverflow,
-        blenderLoadReport: app ? app.blenderLoadReport : null
+        blenderLoadReport: app ? app.blenderLoadReport : null,
+        logDrawerOpen: !!(logDrawer && logDrawer.classList.contains('is-open')),
+        logDrawerInViewport: !!(logDrawerRect && logDrawerRect.right <= innerWidth + 1 && logDrawerRect.bottom <= window.innerHeight + 1),
+        worldLogSummary,
+        worldLogErrors,
+        worldLogHasNaN: logJson.includes('NaN'),
+        renderStats,
+        resInfo
       };
     })()`,
     returnByValue: true
@@ -177,11 +212,30 @@ async function verifyPage(targetUrl, isMobile = false) {
   } catch {}
 
   const canvasResult = evalCanvas.result?.value;
+  const counts = canvasResult?.worldLogSummary?.categoryCounts;
+  const worldLogOk = Boolean(
+    counts &&
+    counts.SYSTEM >= 1 &&
+    counts.WORLD >= 1 &&
+    counts.PERF >= 1 &&
+    counts.INPUT >= 1 &&
+    counts.ERROR === 0 &&
+    !canvasResult?.worldLogHasNaN &&
+    canvasResult?.logDrawerOpen &&
+    canvasResult?.logDrawerInViewport
+  );
+  const renderOk = Boolean(
+    canvasResult?.renderStats &&
+    canvasResult.renderStats.calls <= 90 &&
+    canvasResult.renderStats.triangles <= 85000
+  );
   return {
     targetUrl,
     isMobile,
     mainPageStatus: mainPageStatus || 200,
     canvasResult,
+    worldLogOk,
+    renderOk,
     consoleErrors,
     network404s,
     failedRequests,
@@ -189,7 +243,10 @@ async function verifyPage(targetUrl, isMobile = false) {
         network404s.length === 0 &&
         canvasResult?.found &&
         canvasResult?.hasGl &&
-        !canvasResult?.horizontalOverflow
+        canvasResult?.cssFitsViewport &&
+        !canvasResult?.horizontalOverflow &&
+        worldLogOk &&
+        renderOk
   };
 }
 
@@ -236,10 +293,25 @@ async function main() {
       console.log(`- Console Errors: 0`);
       console.log(`- 404 Requests: 0`);
       console.log(`- Canvas WebGL active: ${desktop.canvasResult?.hasGl}`);
+      console.log(`- Desktop Canvas CSS/Buffer: ${desktop.canvasResult?.width}x${desktop.canvasResult?.height} / ${desktop.canvasResult?.bufferWidth}x${desktop.canvasResult?.bufferHeight}`);
+      console.log(`- Mobile Canvas CSS/Buffer: ${mobile.canvasResult?.width}x${mobile.canvasResult?.height} / ${mobile.canvasResult?.bufferWidth}x${mobile.canvasResult?.bufferHeight}`);
       console.log(`- Mobile Horizontal Overflow: ${mobile.canvasResult?.horizontalOverflow ? 'FAIL' : 'NONE'}`);
+      console.log(`- Desktop Render Stats:`, JSON.stringify(desktop.canvasResult?.renderStats));
+      console.log(`- Mobile Render Stats:`, JSON.stringify(mobile.canvasResult?.renderStats));
+      console.log(`- World Logger (Desktop):`, JSON.stringify(desktop.canvasResult?.worldLogSummary?.categoryCounts));
+      console.log(`- World Logger (Mobile):`, JSON.stringify(mobile.canvasResult?.worldLogSummary?.categoryCounts));
       process.exit(0);
     } else {
-      console.error('\n[VERIFICATION CHECKS FAILED]');
+      console.error('\n[VERIFICATION CHECKS FAILED]', JSON.stringify({
+        desktopOk: desktop.ok,
+        desktopCanvas: desktop.canvasResult,
+        desktop404: desktop.network404s,
+        desktopErr: desktop.consoleErrors,
+        mobileOk: mobile.ok,
+        mobileCanvas: mobile.canvasResult,
+        mobile404: mobile.network404s,
+        mobileErr: mobile.consoleErrors
+      }, null, 2));
       process.exit(1);
     }
   } finally {

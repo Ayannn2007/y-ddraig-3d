@@ -23,6 +23,8 @@ export function createDragonHud(container, config) {
       updateTelemetry() {},
       setActiveCameraMode() {},
       setActiveMode() {},
+      setReticleVisible() {},
+      setReticlePosition() {},
       toggleVisible() {},
       dispose() {},
     };
@@ -49,25 +51,35 @@ export function createDragonHud(container, config) {
     return val;
   }
   const fpsVal = makeMetric('FPS', '--');
+  const callsVal = makeMetric('CALLS', '--');
+  const tierVal = makeMetric('TIER', 'HIGH');
   const resVal = makeMetric('RES', '---x---');
   const trisVal = makeMetric('TRIS', String(Math.round((cb.stats && cb.stats.triangleCount) || 0)));
   const scaleVal = makeMetric('SCALES', String((cb.stats && cb.stats.scaleInstanceCount) || 0));
   const speedVal = makeMetric('SPD', '0.0');
 
   const hideBtn = el('button', { className: 'hud-icon-btn', type: 'button', text: 'Hide HUD (H)' });
+  const logsBtn = el('button', { className: 'hud-icon-btn', type: 'button', text: 'Logs (L)' });
   telemetry.appendChild(titleGroup);
   telemetry.appendChild(metrics);
+  telemetry.appendChild(logsBtn);
   telemetry.appendChild(hideBtn);
   container.appendChild(telemetry);
 
-  // Collapsible right control drawer
-  const drawer = el('aside', { className: 'hud-drawer hud-card' });
+  // Collapsible right control drawer (starts collapsed on narrow mobile screens to clear touch pad)
+  const isCompactViewport = typeof window !== 'undefined' && window.innerWidth <= 720;
+  const drawer = el('aside', { className: 'hud-drawer hud-card' + (isCompactViewport ? ' is-collapsed' : '') });
   const drawerHeader = el('div', { className: 'hud-drawer-header' });
   drawerHeader.appendChild(el('span', { className: 'hud-drawer-heading', text: 'Forge & Flight Studio' }));
-  const collapseBtn = el('button', { className: 'hud-icon-btn', type: 'button', text: 'Collapse' });
+  const collapseBtn = el('button', {
+    className: 'hud-icon-btn',
+    type: 'button',
+    text: isCompactViewport ? 'Expand' : 'Collapse',
+  });
   collapseBtn.addEventListener('click', () => {
     const collapsed = drawer.classList.toggle('is-collapsed');
     collapseBtn.textContent = collapsed ? 'Expand' : 'Collapse';
+    collapseBtn.blur();
   });
   drawerHeader.appendChild(collapseBtn);
   drawer.appendChild(drawerHeader);
@@ -112,6 +124,7 @@ export function createDragonHud(container, config) {
       });
       b.addEventListener('click', () => {
         for (const k of Object.keys(buttons)) buttons[k].classList.toggle('is-active', k === item.id);
+        b.blur();
         onSelect(item.id);
       });
       buttons[item.id] = b;
@@ -120,16 +133,18 @@ export function createDragonHud(container, config) {
     return { seg, buttons };
   }
 
-  // 1. Control & Actions
+  // 1. Control & Actions (Phase 5 unified control scheme)
   const sControl = section('Control & Actions');
   const actionGrid = el('div', { className: 'hud-actions-grid' });
   const actionButtons = {};
   const actionDefs = [
-    ['Take Off / Land (F)', 'toggleFlight'],
+    ['Flame Breath (F / LMB)', 'breath'],
     ['Roar (R)', 'roar'],
-    ['Molten Breath (E)', 'breath'],
-    ['Wing Shield (Q)', 'toggleWingFold'],
-    ['Tail Whip (T)', 'tailWhip'],
+    ['Bite (E)', 'bite'],
+    ['Tail Whip (Q)', 'tailWhip'],
+    ['Take Off / Land (Space)', 'toggleFlight'],
+    ['Wing Shield (G)', 'toggleWingFold'],
+    ['Camera Mode (V)', 'cycleCamera'],
     ['Reset Pose', 'reset'],
   ];
   for (const [label, action] of actionDefs) {
@@ -141,6 +156,7 @@ export function createDragonHud(container, config) {
           s.valEl.textContent = '0.00';
         }
       }
+      b.blur();
       if (cb.onAction) cb.onAction(action);
     });
     actionButtons[action] = b;
@@ -152,21 +168,35 @@ export function createDragonHud(container, config) {
   const dpad = el('div', { className: 'hud-dpad' });
   const altCol = el('div', { className: 'hud-altitude' });
 
-  function makePadBtn(label, ctrlName) {
-    const b = el('button', { className: 'hud-pad-btn', type: 'button', text: label });
-    const release = () => {
+  // Press-and-hold button bound to the pointer that pressed it, so another finger can never release it.
+  function makeHoldButton(className, label, onChange) {
+    const b = el('button', { className, type: 'button', text: label });
+    let holdId = null;
+    const release = (e) => {
+      if (holdId === null || (e && e.pointerId !== holdId)) return;
+      holdId = null;
       b.classList.remove('is-pressed');
-      if (cb.onVirtualControl) cb.onVirtualControl(ctrlName, false);
+      onChange(false);
     };
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      if (holdId !== null) return;
+      holdId = e.pointerId;
+      if (b.setPointerCapture) b.setPointerCapture(e.pointerId);
       b.classList.add('is-pressed');
-      if (cb.onVirtualControl) cb.onVirtualControl(ctrlName, true);
+      onChange(true);
     });
     b.addEventListener('pointerup', release);
     b.addEventListener('pointerleave', release);
     b.addEventListener('pointercancel', release);
+    b.addEventListener('lostpointercapture', release);
     return b;
+  }
+
+  function makePadBtn(label, ctrlName) {
+    return makeHoldButton('hud-pad-btn', label, (down) => {
+      if (cb.onVirtualControl) cb.onVirtualControl(ctrlName, down);
+    });
   }
 
   dpad.appendChild(el('span', { className: 'hud-pad-spacer' }));
@@ -233,10 +263,10 @@ export function createDragonHud(container, config) {
   // 4. 4K Optics & Camera
   const sOptics = section('4K Optics & Camera');
   const camItems = [
-    { id: 'orbit', label: 'Orbit 1', title: 'Studio Orbit [1]' },
-    { id: 'chase', label: 'Chase 2', title: 'Chase Flight [2]' },
-    { id: 'macro', label: 'Macro 3', title: 'Macro Head [3]' },
-    { id: 'turntable', label: 'Spin 4', title: 'Turntable [4]' },
+    { id: 'chase', label: 'Chase', title: 'Chase Action [V / 2]' },
+    { id: 'orbit', label: 'Orbit', title: 'Free Orbit [V / 1]' },
+    { id: 'turntable', label: 'Cinematic', title: 'Cinematic Showcase [V / 4]' },
+    { id: 'macro', label: 'Macro', title: 'Macro Head [3]' },
   ];
   const camSeg = segmentedGroup(camItems, 'orbit', (id) => cb.onCameraMode && cb.onCameraMode(id));
   for (const item of camItems) {
@@ -244,13 +274,13 @@ export function createDragonHud(container, config) {
   }
   sOptics.appendChild(camSeg.seg);
 
-  const shortLightLabel = { forgeStudio: 'Forge', obsidianGallery: 'Obsidian', daylightSky: 'Daylight' };
+  const shortLightLabel = { stormRuins: 'Storm', forgeStudio: 'Ember', obsidianGallery: 'Moonlit' };
   const lightItems = Array.isArray(cb.lightingPresets) && cb.lightingPresets.length
     ? cb.lightingPresets.map((lp) => ({ id: lp.id, label: shortLightLabel[lp.id] || lp.label, title: lp.label }))
     : [
-        { id: 'forgeStudio', label: 'Forge', title: 'Forge Studio' },
-        { id: 'obsidianGallery', label: 'Obsidian', title: 'Obsidian Gallery' },
-        { id: 'daylightSky', label: 'Daylight', title: 'Daylight Sky' },
+        { id: 'stormRuins', label: 'Storm', title: 'Storm Ruins' },
+        { id: 'forgeStudio', label: 'Ember', title: 'Volcanic Ember' },
+        { id: 'obsidianGallery', label: 'Moonlit', title: 'Moonlit Obsidian' },
       ];
   const lightSeg = segmentedGroup(lightItems, lightItems[0].id, (id) => cb.onLightingChange && cb.onLightingChange(id));
   for (const item of lightItems) {
@@ -258,8 +288,8 @@ export function createDragonHud(container, config) {
   }
   sOptics.appendChild(lightSeg.seg);
 
-  sOptics.appendChild(slider('Exposure', 0.4, 2.5, 0.01, 1.08, 2, (v) => cb.onOpticsParam && cb.onOpticsParam({ exposure: v })).wrap);
-  sOptics.appendChild(slider('Micro-Sharpness', 0, 1, 0.01, 0.34, 2, (v) => cb.onOpticsParam && cb.onOpticsParam({ sharpness: v })).wrap);
+  sOptics.appendChild(slider('Exposure', 0.4, 2.5, 0.01, 1.05, 2, (v) => cb.onOpticsParam && cb.onOpticsParam({ exposure: v })).wrap);
+  sOptics.appendChild(slider('Micro-Sharpness', 0, 0.22, 0.01, 0.18, 2, (v) => cb.onOpticsParam && cb.onOpticsParam({ sharpness: v })).wrap);
 
   const shortQualityLabel = { auto: 'Auto', ultra: 'Ultra 2x', uhd4k: 'True 4K' };
   const qItems = cb.qualityModes
@@ -284,18 +314,20 @@ export function createDragonHud(container, config) {
   capBtn.addEventListener('click', () => cb.onCapture4K && cb.onCapture4K());
   sOptics.appendChild(capBtn);
 
-  // Bottom-left compact keybind strip
+  // Bottom-left compact 5-second learnable keybind strip
   const keybinds = el('div', { className: 'hud-keybinds hud-card' });
   const binds = [
     ['WASD', 'Move'],
-    ['Space/C', 'Climb/Dive'],
     ['Shift', 'Boost'],
-    ['F', 'Fly/Land'],
+    ['Space/C', 'Climb/Dive'],
+    ['LMB / F', 'Flame'],
     ['R', 'Roar'],
-    ['E', 'Breath'],
-    ['Q', 'Shield'],
-    ['T', 'Whip'],
-    ['1-4', 'Camera'],
+    ['E', 'Bite'],
+    ['Q', 'Whip'],
+    ['G', 'Shield'],
+    ['V', 'Camera'],
+    ['M', 'Audio'],
+    ['L', 'Logs'],
     ['H', 'HUD'],
   ];
   for (const [k, desc] of binds) {
@@ -306,11 +338,189 @@ export function createDragonHud(container, config) {
   }
   container.appendChild(keybinds);
 
+  // Subtle aiming reticle for Chase/Cinematic flame breath aiming
+  const reticle = el('div', { className: 'hud-reticle' });
+  container.appendChild(reticle);
+
+  // Mobile / Touch Viewport Overlay (Virtual Joystick + Flame / Fly / Roar buttons)
+  const touchOverlay = el('div', { className: 'hud-touch-overlay' });
+  const joyBase = el('div', { className: 'hud-touch-joystick' });
+  const joyKnob = el('div', { className: 'hud-touch-knob' });
+  joyBase.appendChild(joyKnob);
+
+  const joyActive = { forward: false, backward: false, left: false, right: false, boost: false };
+  const JOY_BOOST_RADIUS = 0.85; // knob pushed past 85% of its travel = boost
+  function setJoyDir(fwd, back, left, right, boost) {
+    const next = { forward: fwd, backward: back, left, right, boost };
+    for (const k of Object.keys(next)) {
+      if (joyActive[k] !== next[k]) {
+        joyActive[k] = next[k];
+        if (cb.onVirtualControl) cb.onVirtualControl(k, next[k]);
+      }
+    }
+  }
+  function updateJoyPointer(e) {
+    const rect = joyBase.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const maxR = rect.width * 0.4;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR && dist > 1e-4) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    const nx = dx / maxR;
+    const ny = dy / maxR;
+    setJoyDir(ny < -0.28, ny > 0.28, nx < -0.28, nx > 0.28, Math.hypot(nx, ny) > JOY_BOOST_RADIUS);
+  }
+  function resetJoy() {
+    joyKnob.style.transform = 'translate(0px, 0px)';
+    setJoyDir(false, false, false, false, false);
+  }
+  joyBase.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (joyBase.setPointerCapture) joyBase.setPointerCapture(e.pointerId);
+    updateJoyPointer(e);
+  });
+  joyBase.addEventListener('pointermove', (e) => {
+    if (e.buttons > 0) updateJoyPointer(e);
+  });
+  joyBase.addEventListener('pointerup', resetJoy);
+  joyBase.addEventListener('pointercancel', resetJoy);
+
+  const touchBtns = el('div', { className: 'hud-touch-actions' });
+  const tFlame = makeHoldButton('hud-touch-btn is-flame', 'FLAME', (down) => {
+    if (cb.onPointerBreath) cb.onPointerBreath(down);
+  });
+  const tClimb = makeHoldButton('hud-touch-btn is-climb', 'CLIMB', (down) => {
+    if (cb.onVirtualControl) cb.onVirtualControl('up', down);
+  });
+  const tDive = makeHoldButton('hud-touch-btn is-dive', 'DIVE', (down) => {
+    if (cb.onVirtualControl) cb.onVirtualControl('down', down);
+  });
+
+  const tFly = el('button', { className: 'hud-touch-btn', type: 'button', text: 'FLY' });
+  tFly.addEventListener('click', () => cb.onAction && cb.onAction('toggleFlight'));
+  const tRoar = el('button', { className: 'hud-touch-btn', type: 'button', text: 'ROAR' });
+  tRoar.addEventListener('click', () => cb.onAction && cb.onAction('roar'));
+
+  touchBtns.appendChild(tClimb);
+  touchBtns.appendChild(tDive);
+  touchBtns.appendChild(tRoar);
+  touchBtns.appendChild(tFly);
+  touchBtns.appendChild(tFlame);
+  touchOverlay.appendChild(joyBase);
+  touchOverlay.appendChild(touchBtns);
+  container.appendChild(touchOverlay);
+
   const restore = el('button', { className: 'hud-restore-btn', type: 'button', text: 'Show HUD (H)' });
-  restore.addEventListener('click', () => toggleVisible());
+  restore.addEventListener('click', () => {
+    restore.blur();
+    toggleVisible();
+  });
   container.appendChild(restore);
 
-  hideBtn.addEventListener('click', () => toggleVisible());
+  hideBtn.addEventListener('click', () => {
+    hideBtn.blur();
+    toggleVisible();
+  });
+
+  // Live filterable World Log Overlay (hotkey L or Logs button)
+  const logOverlay = el('section', { className: 'hud-log-drawer hud-card' });
+  const logHeader = el('div', { className: 'hud-log-header' });
+  const logTitle = el('span', { className: 'hud-drawer-heading', text: 'World Event Log' });
+  const logSummaryEl = el('span', { className: 'hud-log-summary', text: '0 entries' });
+  const logBtnsWrap = el('div', { className: 'hud-log-actions' });
+  const dlLogBtn = el('button', { className: 'hud-icon-btn is-accent', type: 'button', text: 'Download JSON' });
+  const clrLogBtn = el('button', { className: 'hud-icon-btn', type: 'button', text: 'Clear' });
+  const clsLogBtn = el('button', { className: 'hud-icon-btn', type: 'button', text: 'Close (L)' });
+  logBtnsWrap.appendChild(dlLogBtn);
+  logBtnsWrap.appendChild(clrLogBtn);
+  logBtnsWrap.appendChild(clsLogBtn);
+  logHeader.appendChild(logTitle);
+  logHeader.appendChild(logSummaryEl);
+  logHeader.appendChild(logBtnsWrap);
+
+  const filterRow = el('div', { className: 'hud-log-filters' });
+  const filterCategories = ['ALL', 'ERROR', 'WORLD', 'GAME', 'INPUT', 'PERF', 'SYSTEM'];
+  const filterButtons = {};
+  let activeFilter = 'ALL';
+  for (const cat of filterCategories) {
+    const fb = el('button', {
+      className: 'hud-seg-btn' + (cat === 'ALL' ? ' is-active' : ''),
+      type: 'button',
+      text: cat,
+    });
+    fb.addEventListener('click', () => {
+      activeFilter = cat;
+      for (const k of Object.keys(filterButtons)) filterButtons[k].classList.toggle('is-active', k === cat);
+      fb.blur();
+      if (cb.onRefreshLogs) cb.onRefreshLogs();
+    });
+    filterButtons[cat] = fb;
+    filterRow.appendChild(fb);
+  }
+
+  const logList = el('div', { className: 'hud-log-list' });
+  logOverlay.appendChild(logHeader);
+  logOverlay.appendChild(filterRow);
+  logOverlay.appendChild(logList);
+  container.appendChild(logOverlay);
+
+  let logsOpen = false;
+  function toggleLogs(forceState) {
+    logsOpen = typeof forceState === 'boolean' ? forceState : !logsOpen;
+    logOverlay.classList.toggle('is-open', logsOpen);
+    logsBtn.classList.toggle('is-active', logsOpen);
+    if (logsOpen && cb.onRefreshLogs) cb.onRefreshLogs();
+    return logsOpen;
+  }
+
+  logsBtn.addEventListener('click', () => {
+    logsBtn.blur();
+    toggleLogs();
+  });
+  clsLogBtn.addEventListener('click', () => {
+    clsLogBtn.blur();
+    toggleLogs(false);
+  });
+  dlLogBtn.addEventListener('click', () => {
+    dlLogBtn.blur();
+    if (cb.onDownloadLog) cb.onDownloadLog();
+  });
+  clrLogBtn.addEventListener('click', () => {
+    clrLogBtn.blur();
+    if (cb.onClearLog) cb.onClearLog();
+  });
+
+  function renderLogs(logger) {
+    if (!logsOpen || !logger) return;
+    const summary = logger.getSummary();
+    logSummaryEl.textContent = `${summary.bufferedCount}/${summary.capacity} · err:${summary.categoryCounts.ERROR}`;
+    for (const cat of filterCategories) {
+      const btn = filterButtons[cat];
+      if (!btn) continue;
+      if (cat === 'ALL') btn.textContent = `ALL (${summary.bufferedCount})`;
+      else btn.textContent = `${cat} (${summary.categoryCounts[cat] || 0})`;
+    }
+    const items = logger.getEntries(activeFilter);
+    const tail = items.slice(-90).reverse();
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < tail.length; i++) {
+      const e = tail[i];
+      const row = el('div', { className: `hud-log-row is-${e.level} is-cat-${e.category.toLowerCase()}` });
+      const meta = el('span', { className: 'hud-log-meta', text: `+${e.tSec.toFixed(2)}s [${e.category}] ${e.event}` });
+      const detail = el('span', { className: 'hud-log-data', text: e.data ? JSON.stringify(e.data) : '' });
+      row.appendChild(meta);
+      row.appendChild(detail);
+      frag.appendChild(row);
+    }
+    logList.textContent = '';
+    logList.appendChild(frag);
+  }
 
   let visible = true;
   function toggleVisible() {
@@ -318,19 +528,38 @@ export function createDragonHud(container, config) {
     container.classList.toggle('hud-hidden', !visible);
   }
 
+  // Telemetry runs every frame: only touch the DOM when a displayed value actually changed.
+  const shown = {};
+  function setText(node, key, text) {
+    if (shown[key] === text) return;
+    shown[key] = text;
+    node.textContent = text;
+  }
+  function setFlag(node, key, cls, on) {
+    if (shown[key] === on) return;
+    shown[key] = on;
+    node.classList.toggle(cls, on);
+  }
+
   function updateTelemetry(t) {
     if (!t) return;
-    if (t.fps != null) fpsVal.textContent = String(Math.round(t.fps));
-    if (t.width != null && t.height != null) resVal.textContent = t.width + '×' + t.height;
-    if (t.speed != null) speedVal.textContent = Number(t.speed).toFixed(1);
+    if (t.fps != null) setText(fpsVal, 'fps', String(Math.round(t.fps)));
+    if (t.calls != null) setText(callsVal, 'calls', String(Math.round(t.calls)));
+    if (t.tier != null) setText(tierVal, 'tier', String(t.tier).toUpperCase());
+    if (t.triangles != null && t.triangles > 0) setText(trisVal, 'tris', String(Math.round(t.triangles)));
+    if (t.width != null && t.height != null) setText(resVal, 'res', t.width + '×' + t.height);
+    if (t.speed != null) setText(speedVal, 'spd', Number(t.speed).toFixed(1));
     if (t.mode != null) {
       const isFlight = t.mode === 'flight';
-      modeBadge.classList.toggle('is-flight', isFlight);
-      modeBadge.textContent = t.mode.toUpperCase() + (t.altitude != null ? ' · ' + t.altitude.toFixed(1) + 'm' : '');
-      if (actionButtons.toggleFlight) actionButtons.toggleFlight.classList.toggle('is-active', isFlight);
+      setFlag(modeBadge, 'flightBadge', 'is-flight', isFlight);
+      setText(modeBadge, 'mode', t.mode.toUpperCase() + (t.altitude != null ? ' · ' + t.altitude.toFixed(1) + 'm' : ''));
+      if (actionButtons.toggleFlight) setFlag(actionButtons.toggleFlight, 'btnFlight', 'is-active', isFlight);
     }
     if (t.isWingFolded != null && actionButtons.toggleWingFold) {
-      actionButtons.toggleWingFold.classList.toggle('is-active', Boolean(t.isWingFolded));
+      setFlag(actionButtons.toggleWingFold, 'btnFold', 'is-active', Boolean(t.isWingFolded));
+    }
+    if (t.isBreathing != null && actionButtons.breath) {
+      setFlag(actionButtons.breath, 'btnBreath', 'is-active', Boolean(t.isBreathing));
     }
   }
 
@@ -345,6 +574,14 @@ export function createDragonHud(container, config) {
     modeBadge.textContent = mode.toUpperCase();
   }
 
+  function setReticleVisible(show) {
+    reticle.classList.toggle('is-visible', Boolean(show));
+  }
+
+  function setReticlePosition(xPx, yPx) {
+    reticle.style.transform = `translate(${xPx}px, ${yPx}px)`;
+  }
+
   function dispose() {
     if (container) {
       container.innerHTML = '';
@@ -352,5 +589,16 @@ export function createDragonHud(container, config) {
     }
   }
 
-  return { updateTelemetry, setActiveCameraMode, setActiveMode, toggleVisible, dispose };
+  return {
+    updateTelemetry,
+    setActiveCameraMode,
+    setActiveMode,
+    setReticleVisible,
+    setReticlePosition,
+    toggleLogs,
+    isLogsOpen: () => logsOpen,
+    renderLogs,
+    toggleVisible,
+    dispose,
+  };
 }
