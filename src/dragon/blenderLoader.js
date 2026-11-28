@@ -217,27 +217,16 @@ export async function loadBlenderAttachments(rig, materials, options = {}) {
     });
     if (plateGeom && rig.torsoGroup) {
       ensureValidGeometry(plateGeom);
-      const byParent = new Map();
-      rig.torsoGroup.traverse((o) => {
-        if (o.name === 'fallbackSpineBlade' && o.parent) {
-          if (!byParent.has(o.parent)) byParent.set(o.parent, []);
-          byParent.get(o.parent).push(o);
-        }
-      });
-      const m = new THREE.Matrix4();
-      for (const [parentObj, dorsalSpikes] of byParent.entries()) {
-        const inst = new THREE.InstancedMesh(plateGeom, materials.hornMetal, dorsalSpikes.length);
+      const fallbackInst = rig.torsoGroup.getObjectByName('fallbackSpineBlade');
+      const spineEntries = fallbackInst?.userData?.spineEntries || [];
+      if (fallbackInst && spineEntries.length > 0) {
+        fallbackInst.visible = false;
+        const inst = new THREE.InstancedMesh(plateGeom, materials.hornMetal, spineEntries.length);
         inst.name = 'blenderTorsoSpines';
         inst.castShadow = true;
         inst.receiveShadow = true;
-        dorsalSpikes.forEach((sp, idx) => {
-          sp.visible = false;
-          sp.updateMatrix();
-          m.copy(sp.matrix);
-          inst.setMatrixAt(idx, m);
-        });
-        inst.instanceMatrix.needsUpdate = true;
-        parentObj.add(inst);
+        inst.frustumCulled = false;
+        rig.root.add(inst);
       }
       totalTriangles += countTris(gltf.scene);
       loaded.push('spine_ridge_plates.glb');
