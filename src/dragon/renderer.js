@@ -65,10 +65,11 @@ export const SharpnessShader = {
 /**
  * Creates the 4K-capable WebGLRenderer and MSAA HDR EffectComposer pipeline.
  */
-export function createDragonRenderer(canvas, scene, camera) {
+export function createDragonRenderer(canvas, scene, camera, options = {}) {
+  const coarse = Boolean(options.coarse); // phones: no MSAA, DPR capped by the caller
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: !coarse,
     powerPreference: 'high-performance',
     preserveDrawingBuffer: true,
   });
@@ -76,21 +77,23 @@ export function createDragonRenderer(canvas, scene, camera) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const isWebGL2 = renderer.capabilities.isWebGL2;
   const maxTex = renderer.capabilities.maxTextureSize || 4096;
+  const maxSamples = coarse ? 0 : Math.min(4, renderer.capabilities.maxSamples || 0);
 
   let width = 1280;
   let height = 720;
   let lastCssWidth = 1280;
   let lastCssHeight = 720;
   let quality = 'auto';
-  let adaptiveMaxDpr = 2.0;
+  const dprCeiling = Number(options.maxDpr) > 0 ? Number(options.maxDpr) : 2.0;
+  let adaptiveMaxDpr = dprCeiling;
 
   const target = new THREE.WebGLRenderTarget(width, height, {
     type: THREE.HalfFloatType,
-    samples: isWebGL2 ? 4 : 0,
+    samples: isWebGL2 ? maxSamples : 0,
   });
 
   const composer = new EffectComposer(renderer, target);
@@ -129,11 +132,16 @@ export function createDragonRenderer(canvas, scene, camera) {
     return { w, h };
   }
 
-  function applyBufferSize(bufferWidth, bufferHeight, updateStyle) {
+  function applyBufferSize(bufferWidth, bufferHeight) {
     width = Math.max(1, Math.round(bufferWidth));
     height = Math.max(1, Math.round(bufferHeight));
     renderer.setPixelRatio(1);
-    renderer.setSize(width, height, updateStyle);
+    // Keep canvas CSS box viewport-locked (100% via CSS) even when internal buffer scales by DPR or UHD4K
+    renderer.setSize(width, height, false);
+    if (canvas && canvas.style) {
+      canvas.style.width = '';
+      canvas.style.height = '';
+    }
     composer.setSize(width, height);
     bloomPass.resolution.set(width, height);
     sharpnessPass.uniforms.uResolution.value.set(width, height);
@@ -144,12 +152,12 @@ export function createDragonRenderer(canvas, scene, camera) {
     lastCssHeight = Math.max(1, cssHeight);
     if (quality === 'uhd4k') {
       const { w, h } = getUHD4KDimensions();
-      applyBufferSize(w, h, false);
+      applyBufferSize(w, h);
       return;
     }
     const deviceDpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
     const dpr = quality === 'ultra' ? Math.max(deviceDpr, 2) : Math.min(deviceDpr, adaptiveMaxDpr);
-    applyBufferSize(lastCssWidth * dpr, lastCssHeight * dpr, true);
+    applyBufferSize(lastCssWidth * dpr, lastCssHeight * dpr);
   }
 
   function setQuality(mode) {
@@ -160,7 +168,7 @@ export function createDragonRenderer(canvas, scene, camera) {
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
       }
-      applyBufferSize(w, h, false);
+      applyBufferSize(w, h);
     } else {
       if (camera && camera.isPerspectiveCamera && lastCssHeight > 0) {
         camera.aspect = lastCssWidth / lastCssHeight;
@@ -187,14 +195,22 @@ export function createDragonRenderer(canvas, scene, camera) {
   }
 
   function setMaxDpr(dpr) {
-    adaptiveMaxDpr = Math.min(2.0, Math.max(0.75, Number(dpr) || 2.0));
+    adaptiveMaxDpr = Math.min(dprCeiling, Math.max(0.75, Number(dpr) || dprCeiling));
     if (quality === 'auto') {
       setSize(lastCssWidth, lastCssHeight);
     }
   }
 
   function getRenderStats() {
-    return { ...sceneRenderStats };
+    const mem = renderer.info.memory;
+    return {
+      calls: sceneRenderStats.calls,
+      triangles: sceneRenderStats.triangles,
+      lines: sceneRenderStats.lines,
+      points: sceneRenderStats.points,
+      geometries: mem ? mem.geometries : 0,
+      textures: mem ? mem.textures : 0,
+    };
   }
 
   function getResolutionInfo() {

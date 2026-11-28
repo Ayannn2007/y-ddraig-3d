@@ -19,6 +19,7 @@ import { loadBlenderAttachments } from '../src/dragon/blenderLoader.js';
 import { DRAGON_STATES, solveTwoBoneLegIK } from '../src/dragon/animStateMachine.js';
 import { createDarkFantasyEnvironment, getTerrainHeight, optimizeDragonShadowCasters } from '../src/dragon/environment.js';
 import { createAdaptiveQualityScaler, ADAPTIVE_TIERS } from '../src/dragon/main.js';
+import { createWorldLogger, LOG_CATEGORIES } from '../src/dragon/worldLogger.js';
 
 const ROOT = process.cwd();
 const results = [];
@@ -668,6 +669,118 @@ await runCheck('12. Phase 5 controls, all 13 states, adaptive quality scaler & d
     assert.equal(glbs.length, 7, `Expected 7 GLB files in dist/models, found ${glbs.length}`);
   }
 
+  fx.dispose();
+  rig.dispose();
+  mats.dispose();
+});
+
+await runCheck('13. World Logger telemetry ring buffer, zero-NaN sanitization & controller zero-alloc update', () => {
+  const logger = createWorldLogger({ maxEntries: 25 });
+  assert.equal(typeof logger.log, 'function');
+  assert.equal(typeof logger.sampleFrame, 'function');
+  assert.equal(typeof logger.getEntries, 'function');
+  assert.equal(typeof logger.getSummary, 'function');
+  assert.equal(typeof logger.exportJSON, 'function');
+
+  // Verify SYSTEM, WORLD, INPUT, PERF, and ERROR events capture & NaN sanitization
+  logger.log(LOG_CATEGORIES.SYSTEM, 'boot.start', { stage: 'test', badNum: Number.NaN, infNum: Infinity });
+  logger.log(LOG_CATEGORIES.WORLD, 'world.state', { altitude: 12.3456, velocity: { x: 1, y: Number.NaN, z: -2 } });
+  logger.log(LOG_CATEGORIES.INPUT, 'key.down', { code: 'KeyF', mode: 'perched' });
+  logger.log(LOG_CATEGORIES.PERF, 'perf.tier_change', { tier: 'HIGH', calls: 52 });
+  logger.log(LOG_CATEGORIES.ERROR, 'window.onerror', { message: 'simulated check', line: 10 }, 'error');
+
+  const errorOnly = logger.getEntries(LOG_CATEGORIES.ERROR);
+  assert.equal(errorOnly.length, 1, 'getEntries(ERROR) must return only ERROR entries');
+  assert.equal(errorOnly[0].event, 'window.onerror');
+
+  const jsonBeforeOverflow = logger.exportJSON();
+  assert.ok(!jsonBeforeOverflow.includes('NaN'), 'exportJSON must sanitize NaN values');
+  assert.ok(!jsonBeforeOverflow.includes('Infinity'), 'exportJSON must sanitize Infinity values');
+
+  // Verify bounded ring buffer cap (25 max) after 60 entries
+  for (let i = 0; i < 55; i++) {
+    logger.log(LOG_CATEGORIES.INPUT, 'key.step', { step: i });
+  }
+  const overflowSummary = logger.getSummary();
+  assert.equal(overflowSummary.capacity, 25);
+  assert.equal(overflowSummary.bufferedCount, 25, 'Ring buffer must stay capped at maxEntries=25');
+  assert.equal(overflowSummary.totalLogged, 60);
+  assert.equal(overflowSummary.droppedCount, 35);
+  assert.equal(logger.getEntries()[0].data.step, 30, 'Oldest entries must be evicted FIFO');
+
+  // Verify sampleFrame sanitizes vectors/NaNs and emits WORLD & PERF snapshots
+  logger.clear();
+  assert.equal(logger.getSummary().bufferedCount, 0, 'clear() must empty ring buffer');
+  logger.sampleFrame({
+    nowMs: 1000,
+    dtMs: 16.7,
+    frameCount: 60,
+    fps: 60,
+    dragonState: {
+      mode: 'flight',
+      animState: 'GLIDE',
+      grounded: false,
+      position: new THREE.Vector3(1.25, 8.5, -3.75),
+      velocity: new THREE.Vector3(0, Number.NaN, 12.4),
+      speed: 12.4,
+      altitude: 8.5,
+      yaw: 0.42,
+      pitch: -0.1,
+      roll: 0.05,
+      breathStage: 'idle',
+      isRoaring: false,
+      isWingFolded: false,
+      wingFoldBlend: 0,
+      headPitchOffset: 0,
+      headYawOffset: 0,
+      jawOpenOverride: 0,
+      cameraShake: 0,
+      nearObstaclesCount: 1,
+      boundsMargin: 64
+    },
+    breathStats: { activeCount: 0, flameCount: 0, emberCount: 0 },
+    envInfo: { lightingPreset: 'forge', pillarCount: 8, groundRadius: 96 },
+    materialState: { presetId: 'damascusGunmetal', metalness: 0.92, roughness: 0.24 },
+    lightingPreset: 'forge',
+    cameraMode: 'chase',
+    cameraPos: new THREE.Vector3(0, 10, 14),
+    cameraTarget: new THREE.Vector3(1.25, 8.5, -3.75),
+    renderStats: { calls: 48, triangles: 41200, geometries: 22, textures: 9 },
+    resInfo: { cssWidth: 1280, cssHeight: 720, internalWidth: 2560, internalHeight: 1440, dpr: 2 },
+    qualityMode: 'auto',
+    adaptiveTier: 'HIGH'
+  });
+
+  const postSampleSummary = logger.getSummary();
+  assert.ok(postSampleSummary.categoryCounts.WORLD >= 1, 'sampleFrame must emit WORLD snapshot');
+  assert.ok(postSampleSummary.categoryCounts.PERF >= 1, 'sampleFrame must emit PERF snapshot');
+  assert.ok(!logger.exportJSON().includes('NaN'), 'sampleFrame output must contain zero NaN values');
+
+  // Verify controller update reuses pre-allocated telemetry object & responds immediately to KeyC after Space climb
+  const scene = new THREE.Scene();
+  const mats = createDragonMaterials(null, 'damascusGunmetal');
+  const rig = createDragonRig(mats);
+  const fx = createBreathEffect(scene);
+  const ctrl = createDragonController(rig, fx, mats, null, null);
+
+  const teleA = ctrl.update(0.016);
+  const teleB = ctrl.update(0.016);
+  assert.equal(teleA, teleB, 'controller.update() must reuse pre-allocated telemetry snapshot object');
+
+  ctrl.setKey('Space', true);
+  for (let i = 0; i < 60; i++) ctrl.update(0.02);
+  ctrl.setKey('Space', false);
+  const altBeforeDescend = ctrl.state.position.y;
+  const vyBeforeDescend = ctrl.state.velocity.y;
+  ctrl.setKey('KeyC', true);
+  ctrl.update(0.02);
+  ctrl.update(0.02);
+  assert.ok(ctrl.state.velocity.y < vyBeforeDescend * 0.6, `KeyC must brake upward climb immediately (${ctrl.state.velocity.y} < ${vyBeforeDescend * 0.6})`);
+  for (let i = 0; i < 10; i++) ctrl.update(0.02);
+  ctrl.setKey('KeyC', false);
+  assert.ok(ctrl.state.position.y < altBeforeDescend, `KeyC must drop below peak climb altitude quickly (${ctrl.state.position.y} < ${altBeforeDescend})`);
+
+  logger.dispose();
   fx.dispose();
   rig.dispose();
   mats.dispose();

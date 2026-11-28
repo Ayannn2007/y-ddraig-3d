@@ -3,7 +3,8 @@
  * Zero external audio assets; routed through DynamicsCompressorNode + master GainNode
  * with smooth exponential ramps to eliminate clipping and clicks.
  */
-export function createDragonAudio() {
+export function createDragonAudio(options = {}) {
+  const warn = typeof options.onWarn === 'function' ? options.onWarn : () => {};
   const noop = {
     unlock() {},
     isMuted: () => false,
@@ -16,6 +17,10 @@ export function createDragonAudio() {
     triggerRoar() {},
     triggerBite() {},
     triggerTailWhip() {},
+    setHeartbeat() {},
+    triggerShriek() {},
+    triggerWhisper() {},
+    triggerThunder() {},
     dispose() {},
   };
 
@@ -115,7 +120,8 @@ export function createDragonAudio() {
       flameNoise.start();
 
       return true;
-    } catch {
+    } catch (err) {
+      warn('audio.context_failed', { message: err && err.message });
       ctx = null;
       return false;
     }
@@ -123,8 +129,9 @@ export function createDragonAudio() {
 
   function unlock() {
     if (!ensureContext()) return;
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
+    // iOS can report 'interrupted' as well as 'suspended', so resume whenever it is not running.
+    if (ctx.state !== 'running') {
+      ctx.resume().catch((err) => warn('audio.resume_failed', { message: err && err.message }));
     }
     unlocked = true;
   }
@@ -307,6 +314,152 @@ export function createDragonAudio() {
     triggerWingFlap(1.25);
   }
 
+  // ---- Game horror sounds: nodes are created at event time only and disconnected on 'ended' ----
+  function disposeOnEnd(source, nodes) {
+    source.onended = () => {
+      for (let i = 0; i < nodes.length; i++) nodes[i].disconnect();
+    };
+  }
+
+  function thump(t, freq, peak) {
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.55, t + 0.16);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    osc.connect(g);
+    g.connect(compressor);
+    disposeOnEnd(osc, [osc, g]);
+    osc.start(t);
+    osc.stop(t + 0.22);
+  }
+
+  let hbIntensity = 0;
+  let nextBeatAt = 0;
+  /** intensity 0..1 -> 60..140 bpm lub-dub, silent at 0. Call every frame; beats are scheduled ahead on the audio clock. */
+  function setHeartbeat(intensity) {
+    hbIntensity = Math.max(0, Math.min(1, intensity || 0));
+    if (!unlocked || !ctx || muted || hbIntensity < 0.02) {
+      nextBeatAt = 0;
+      return;
+    }
+    const t = ctx.currentTime;
+    if (nextBeatAt < t) nextBeatAt = t + 0.02;
+    while (nextBeatAt < t + 0.12) {
+      thump(nextBeatAt, 58, 0.18 + hbIntensity * 0.5);
+      thump(nextBeatAt + 0.26, 48, 0.1 + hbIntensity * 0.3);
+      nextBeatAt += 60 / (60 + 80 * hbIntensity);
+    }
+  }
+
+  function triggerShriek() {
+    if (!unlocked || !ctx || muted) return;
+    const t = ctx.currentTime;
+    const dur = 1.1;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(820, t);
+    osc.frequency.exponentialRampToValueAtTime(2300, t + 0.18);
+    osc.frequency.exponentialRampToValueAtTime(1250, t + dur);
+    const vib = ctx.createOscillator();
+    vib.frequency.setValueAtTime(34, t);
+    const vibGain = ctx.createGain();
+    vibGain.gain.setValueAtTime(90, t);
+    vib.connect(vibGain);
+    vibGain.connect(osc.frequency);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1800, t);
+    bp.Q.setValueAtTime(1.8, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.34, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(compressor);
+    const hiss = ctx.createBufferSource();
+    hiss.buffer = noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2600, t);
+    const hg = ctx.createGain();
+    hg.gain.setValueAtTime(0.0001, t);
+    hg.gain.linearRampToValueAtTime(0.16, t + 0.08);
+    hg.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    hiss.connect(hp);
+    hp.connect(hg);
+    hg.connect(compressor);
+    disposeOnEnd(osc, [osc, vib, vibGain, bp, g]);
+    disposeOnEnd(hiss, [hiss, hp, hg]);
+    osc.start(t);
+    vib.start(t);
+    hiss.start(t);
+    osc.stop(t + dur + 0.05);
+    vib.stop(t + dur + 0.05);
+    hiss.stop(t + dur + 0.05);
+  }
+
+  function triggerWhisper() {
+    if (!unlocked || !ctx || muted) return;
+    const t = ctx.currentTime;
+    const dur = 1.3;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2200 + Math.random() * 1600, t);
+    bp.Q.setValueAtTime(5, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.1, t + 0.25);
+    g.gain.linearRampToValueAtTime(0.03, t + 0.5);
+    g.gain.linearRampToValueAtTime(0.09, t + 0.8);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(bp);
+    bp.connect(g);
+    const nodes = [src, bp, g];
+    if (ctx.createStereoPanner) {
+      const pan = ctx.createStereoPanner();
+      pan.pan.setValueAtTime(Math.random() < 0.5 ? -0.8 : 0.8, t);
+      g.connect(pan);
+      pan.connect(compressor);
+      nodes.push(pan);
+    } else {
+      g.connect(compressor);
+    }
+    disposeOnEnd(src, nodes);
+    src.start(t);
+    src.stop(t + dur + 0.05);
+  }
+
+  function triggerThunder() {
+    if (!unlocked || !ctx || muted) return;
+    const t = ctx.currentTime;
+    const dur = 2.6;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, t);
+    lp.frequency.exponentialRampToValueAtTime(70, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.55, t + 0.06);
+    g.gain.linearRampToValueAtTime(0.28, t + 0.5);
+    g.gain.linearRampToValueAtTime(0.38, t + 0.8);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(compressor);
+    disposeOnEnd(src, [src, lp, g]);
+    src.start(t);
+    src.stop(t + dur + 0.05);
+  }
+
   function dispose() {
     if (ctx) {
       try {
@@ -314,8 +467,8 @@ export function createDragonAudio() {
         rumbleOscB?.stop();
         flameNoise?.stop();
         ctx.close();
-      } catch {
-        // ignore close errors
+      } catch (err) {
+        warn('audio.dispose_failed', { message: err && err.message });
       }
       ctx = null;
     }
@@ -333,6 +486,10 @@ export function createDragonAudio() {
     triggerRoar,
     triggerBite,
     triggerTailWhip,
+    setHeartbeat,
+    triggerShriek,
+    triggerWhisper,
+    triggerThunder,
     dispose,
   };
 }

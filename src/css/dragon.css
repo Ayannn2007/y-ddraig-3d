@@ -598,6 +598,12 @@ body,
   .hud-keybinds {
     display: none;
   }
+
+  .hud-log-drawer {
+    top: 118px;
+    bottom: auto;
+    max-height: 44vh;
+  }
 }
 
 /* Subtle cursor reticle for Chase / Cinematic flame aiming */
@@ -705,4 +711,112 @@ body,
   .hud-touch-overlay {
     display: flex;
   }
+}
+
+/* World Event Log Overlay */
+.hud-icon-btn.is-active {
+  border-color: rgba(245, 158, 66, 0.55);
+  background: rgba(245, 158, 66, 0.2);
+  color: #ffe3bf;
+}
+
+.hud-icon-btn.is-accent {
+  border-color: rgba(245, 158, 66, 0.45);
+  background: rgba(245, 158, 66, 0.16);
+}
+
+.hud-log-drawer {
+  display: none;
+  position: fixed;
+  left: 16px;
+  bottom: 58px;
+  width: min(640px, calc(100% - 32px));
+  max-height: 310px;
+  z-index: 25;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.hud-log-drawer.is-open {
+  display: flex;
+}
+
+.hud-log-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--hud-border);
+  flex-wrap: wrap;
+}
+
+.hud-log-summary {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.hud-log-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-log-filters {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--hud-border);
+  background: rgba(5, 7, 11, 0.45);
+  overflow-x: auto;
+}
+
+.hud-log-list {
+  padding: 6px 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.hud-log-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.03);
+  border-left: 2px solid rgba(201, 214, 234, 0.35);
+}
+
+.hud-log-row.is-error {
+  border-left-color: #ef4444;
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.hud-log-row.is-warn {
+  border-left-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.09);
+}
+
+.hud-log-row.is-cat-world {
+  border-left-color: #f59e42;
+}
+
+.hud-log-row.is-cat-input {
+  border-left-color: #60a5fa;
+}
+
+.hud-log-meta {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.hud-log-data {
+  color: var(--text-secondary);
+  word-break: break-all;
 }

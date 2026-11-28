@@ -9,6 +9,7 @@ import { QUALITY_MODES, createDragonRenderer } from './renderer.js';
 import { createDragonHud } from './hud.js';
 import { createDragonAudio } from './audio.js';
 import { loadBlenderAttachments } from './blenderLoader.js';
+import { createWorldLogger, LOG_CATEGORIES } from './worldLogger.js';
 
 // Far enough back that the full wingspan clears the HUD.
 const HOME_CAMERA = new THREE.Vector3(3.9, 2.5, 4.9);
@@ -66,11 +67,45 @@ export function createAdaptiveQualityScaler(callbacks = {}) {
   };
 }
 
+function getGpuInfo(renderer) {
+  const cap = renderer.capabilities || {};
+  let vendor = '';
+  let gpuRenderer = '';
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      vendor = String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || '');
+      gpuRenderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+    }
+  } catch {
+    // Ignore extension restriction
+  }
+  return {
+    isWebGL2: Boolean(cap.isWebGL2),
+    maxTextureSize: cap.maxTextureSize || 4096,
+    maxSamples: cap.maxSamples || 0,
+    precision: cap.precision || 'highp',
+    vendor,
+    gpuRenderer,
+  };
+}
+
 function boot() {
   const canvas = document.getElementById('dragon-canvas');
   const hudContainer = document.getElementById('dragon-hud');
   const loader = document.getElementById('dragon-loader');
   if (!canvas || !hudContainer) return;
+
+  const bootStartMs = performance.now();
+  const worldLogger = createWorldLogger({ maxEntries: 5000 });
+  worldLogger.installBrowserHooks();
+  window.__WORLD_LOG__ = worldLogger;
+  worldLogger.log(LOG_CATEGORIES.SYSTEM, 'boot.start', {
+    viewport: { w: window.innerWidth, h: window.innerHeight },
+    dpr: window.devicePixelRatio || 1,
+    userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  });
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.04, 180);
@@ -78,6 +113,8 @@ function boot() {
 
   const dr = createDragonRenderer(canvas, scene, camera);
   const renderer = dr.renderer;
+  worldLogger.log(LOG_CATEGORIES.SYSTEM, 'webgl.info', getGpuInfo(renderer));
+
   const textures = createProceduralTextures(renderer.capabilities.getMaxAnisotropy());
   const materials = createDragonMaterials(textures, 'damascusGunmetal');
   const rig = createDragonRig(materials);
@@ -90,11 +127,20 @@ function boot() {
   const lighting = createDarkFantasyEnvironment(renderer, scene);
   const controller = createDragonController(rig, breath, materials, audio, lighting);
 
+  const envInfo = { colliderCount: lighting.colliders.length };
+  let activeLightingPreset = LIGHTING_PRESETS[0]?.id || 'stormRuins';
+
   let blenderLoadReport = null;
   loadBlenderAttachments(rig, materials).then((rep) => {
     blenderLoadReport = rep;
     syncScales = optimizeDragonShadowCasters(rig.root);
     if (window.__DRAGON_APP__) window.__DRAGON_APP__.blenderLoadReport = rep;
+    worldLogger.log(
+      rep.failed && rep.failed.length > 0 ? LOG_CATEGORIES.ERROR : LOG_CATEGORIES.SYSTEM,
+      'blender.attachments_loaded',
+      rep,
+      rep.failed && rep.failed.length > 0 ? 'warn' : 'info',
+    );
   });
 
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -113,6 +159,7 @@ function boot() {
   const _prevRoot = new THREE.Vector3();
   const _rootDelta = new THREE.Vector3();
   const _desired = new THREE.Vector3();
+  const _shakeOffset = new THREE.Vector3();
   let turntableAngle = 0;
 
   const qualityScaler = createAdaptiveQualityScaler({
@@ -122,6 +169,7 @@ function boot() {
         lighting.setShadowResolution(cfg.shadowSize);
       }
       breath.setEmissionMultiplier(cfg.emissionScale);
+      worldLogger.log(LOG_CATEGORIES.PERF, 'perf.tier_change', cfg);
     },
   });
 
@@ -136,6 +184,7 @@ function boot() {
       controls.update();
     }
     hud.setActiveCameraMode(id);
+    worldLogger.log(LOG_CATEGORIES.PERF, 'camera.mode', { mode: id });
   }
 
   function cycleCameraMode() {
@@ -144,12 +193,23 @@ function boot() {
     setCameraMode(next);
   }
 
+  let lastSliderLogMs = 0;
+  function logSliderThrottled(name, data) {
+    const now = performance.now();
+    if (now - lastSliderLogMs >= 180) {
+      lastSliderLogMs = now;
+      worldLogger.log(LOG_CATEGORIES.INPUT, name, data);
+    }
+  }
+
   const hud = createDragonHud(hudContainer, {
     alloyPresets: ALLOY_PRESETS,
     lightingPresets: LIGHTING_PRESETS,
     qualityModes: QUALITY_MODES,
     stats: rig.stats,
     onAction: (a) => {
+      worldLogger.log(LOG_CATEGORIES.INPUT, 'ui.action', { action: a });
+      worldLogger.log(LOG_CATEGORIES.WORLD, `action.${a}`, { mode: controller.state.mode, pos: controller.state.position });
       if (a === 'reset') {
         controller.reset();
         rig.root.position.set(0, getTerrainHeight(0, 0), 0);
@@ -162,31 +222,64 @@ function boot() {
         controller.triggerAction(a);
       }
     },
-    onVirtualControl: (name, pressed) => controller.setVirtualControl(name, pressed),
-    onPointerBreath: (pressed) => controller.setPointerBreath(pressed),
-    onManualPose: (pose) => controller.setManualPose(pose),
-    onAlloyChange: (k) => applyAlloyPreset(materials, k),
-    onMaterialParam: (p) => updateMaterialParams(materials, p),
-    onLightingChange: (id) => lighting.setPreset(id),
+    onVirtualControl: (name, pressed) => {
+      worldLogger.log(LOG_CATEGORIES.INPUT, 'input.virtual', { control: name, pressed });
+      controller.setVirtualControl(name, pressed);
+    },
+    onPointerBreath: (pressed) => {
+      worldLogger.log(LOG_CATEGORIES.INPUT, 'input.pointer_breath', { pressed });
+      controller.setPointerBreath(pressed);
+    },
+    onManualPose: (pose) => {
+      logSliderThrottled('ui.manual_pose', pose);
+      controller.setManualPose(pose);
+    },
+    onAlloyChange: (k) => {
+      applyAlloyPreset(materials, k);
+      worldLogger.log(LOG_CATEGORIES.WORLD, 'material.alloy', { preset: k });
+    },
+    onMaterialParam: (p) => {
+      updateMaterialParams(materials, p);
+      logSliderThrottled('ui.material_param', p);
+    },
+    onLightingChange: (id) => {
+      activeLightingPreset = id;
+      lighting.setPreset(id);
+      worldLogger.log(LOG_CATEGORIES.WORLD, 'world.lighting_preset', { preset: id });
+    },
     onCameraMode: (id) => setCameraMode(id),
     onQualityChange: (id) => {
       quality = id;
+      if (id === 'uhd4k') camera.clearViewOffset();
       dr.setQuality(id);
       const tierCfg = qualityScaler.getTier();
       lighting.setShadowResolution(id === 'uhd4k' ? 4096 : tierCfg.shadowSize);
       if (id !== 'uhd4k') resize();
+      worldLogger.log(LOG_CATEGORIES.INPUT, 'ui.quality', { quality: id });
     },
     onOpticsParam: (p) => {
       if (p.exposure != null) dr.setExposure(p.exposure);
       if (p.sharpness != null) dr.setSharpness(p.sharpness);
+      logSliderThrottled('ui.optics_param', p);
     },
     onCapture4K: async () => {
+      worldLogger.log(LOG_CATEGORIES.INPUT, 'ui.capture_4k', { width: 3840, height: 2160 });
       camera.clearViewOffset();
       try {
         await dr.capture4KSnapshot('metal-dragon-4k.png');
       } finally {
         resize();
       }
+    },
+    onRefreshLogs: () => hud.renderLogs(worldLogger),
+    onDownloadLog: () => {
+      worldLogger.log(LOG_CATEGORIES.INPUT, 'ui.log_download');
+      worldLogger.downloadJSON();
+    },
+    onClearLog: () => {
+      worldLogger.clear();
+      worldLogger.log(LOG_CATEGORIES.SYSTEM, 'log.cleared');
+      hud.renderLogs(worldLogger);
     },
   });
 
@@ -195,27 +288,41 @@ function boot() {
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (e.code === 'Space' || e.code.indexOf('Arrow') === 0) e.preventDefault();
+
+    if (!e.repeat) {
+      worldLogger.log(LOG_CATEGORIES.INPUT, 'key.down', { code: e.code });
+    }
+
     if (e.code === 'Digit1') setCameraMode('orbit');
     else if (e.code === 'Digit2') setCameraMode('chase');
     else if (e.code === 'Digit3') setCameraMode('macro');
     else if (e.code === 'Digit4') setCameraMode('turntable');
     else if (e.code === 'KeyV') cycleCameraMode();
+    else if (e.code === 'KeyL') hud.toggleLogs();
     else if (e.code === 'KeyH') hud.toggleVisible();
-    else if (e.code === 'KeyM') audio.toggleMute();
-    else controller.setKey(e.code, true);
+    else if (e.code === 'KeyM') {
+      const muted = audio.toggleMute();
+      worldLogger.log(LOG_CATEGORIES.INPUT, 'input.audio_mute', { muted });
+    } else controller.setKey(e.code, true);
   }
   function onKeyUp(e) {
+    worldLogger.log(LOG_CATEGORIES.INPUT, 'key.up', { code: e.code });
     controller.setKey(e.code, false);
   }
   function onPointerDown(e) {
     audio.unlock();
     if (e.target !== renderer.domElement) return;
     if (e.button === 0 && (cameraMode === 'chase' || cameraMode === 'turntable')) {
+      worldLogger.log(LOG_CATEGORIES.INPUT, 'pointer.breath_down', { x: e.clientX, y: e.clientY });
       controller.setPointerBreath(true);
     }
   }
   function onPointerUp(e) {
-    if (e.button === 0) controller.setPointerBreath(false);
+    if (e.button === 0 && e.target === renderer.domElement) {
+      controller.setPointerBreath(false);
+    } else if (e.button === 0) {
+      controller.setPointerBreath(false);
+    }
   }
   function onPointerMove(e) {
     hud.setReticlePosition(e.clientX, e.clientY);
@@ -226,7 +333,10 @@ function boot() {
     controller.setLookTarget(x, y);
   }
   function resize() {
-    if (quality === 'uhd4k') return;
+    if (quality === 'uhd4k') {
+      camera.clearViewOffset();
+      return;
+    }
     const w = window.innerWidth;
     const h = window.innerHeight;
     camera.aspect = w / h;
@@ -237,6 +347,11 @@ function boot() {
   }
   function onContextLost(e) {
     e.preventDefault();
+    worldLogger.log(LOG_CATEGORIES.ERROR, 'webgl.context_lost', null, 'error');
+  }
+  function onContextRestored() {
+    worldLogger.log(LOG_CATEGORIES.SYSTEM, 'webgl.context_restored');
+    resize();
   }
 
   window.addEventListener('keydown', onKeyDown);
@@ -248,11 +363,11 @@ function boot() {
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('resize', resize);
   renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+  renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
   resize();
 
-  // Gamepad polling state (zero allocation edge triggers)
-  const gpPrev = { a: false, b: false, y: false, rb: false, lb: false, r3: false };
+  const gpPrev = { a: false, b: false, y: false, rb: false, lb: false };
   function pollGamepad() {
     if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
     const pads = navigator.getGamepads();
@@ -291,7 +406,7 @@ function boot() {
     gpPrev.lb = btnLB;
   }
 
-  function updateCamera(dt) {
+  function updateCamera(dt, nowSec) {
     rig.headParts.headGroup.getWorldPosition(_head);
     rig.root.getWorldPosition(_root);
     _rootDelta.subVectors(_root, _prevRoot);
@@ -318,6 +433,16 @@ function boot() {
       camera.lookAt(_root.x, _root.y + 0.7, _root.z);
     }
 
+    const shake = controller.state.cameraShake || 0;
+    if (shake > 0.002) {
+      _shakeOffset.set(
+        Math.sin(nowSec * 43.0) * shake * 0.06,
+        Math.cos(nowSec * 37.0) * shake * 0.045,
+        Math.sin(nowSec * 29.0) * shake * 0.05,
+      );
+      camera.position.add(_shakeOffset);
+    }
+
     const minCamY = getTerrainHeight(camera.position.x, camera.position.z) + 1.2;
     if (camera.position.y < minCamY) {
       camera.position.y = minCamY;
@@ -328,39 +453,72 @@ function boot() {
   let fps = 60;
   let firstFrame = true;
   let frameCount = 0;
+  let lastLogRefreshMs = 0;
 
   function loop(now) {
-    const dt = Math.min(0.05, (now - last) / 1000) || 0.016;
+    const rawFrameMs = Math.max(0.5, now - last);
+    const dt = Math.min(0.05, rawFrameMs / 1000) || 0.016;
     last = now;
     fps = fps * 0.9 + (1 / Math.max(dt, 0.001)) * 0.1;
     frameCount += 1;
 
     pollGamepad();
-    // Skip adaptive downgrade during the first ~90 cold shader warmup frames
     const activeTier = frameCount > 90 ? qualityScaler.update(dt, fps) : qualityScaler.getTier();
 
     const tele = controller.update(dt);
     syncScales();
-    updateCamera(dt);
+    updateCamera(dt, now * 0.001);
     lighting.update(dt, _root);
     dr.render();
     const rStats = dr.getRenderStats();
+    const resInfo = dr.getResolutionInfo();
+
     hud.updateTelemetry({
       fps,
       calls: rStats.calls,
       tier: activeTier.id,
       triangles: rStats.triangles,
-      width: dr.getResolutionInfo().width,
-      height: dr.getResolutionInfo().height,
+      width: resInfo.width,
+      height: resInfo.height,
       mode: tele.mode,
       altitude: tele.altitude,
       speed: tele.speed,
       isWingFolded: controller.state.isWingFolded,
       isBreathing: controller.state.breathStage === 'charge' || controller.state.breathStage === 'stream',
     });
+
+    worldLogger.sampleFrame({
+      nowMs: now,
+      dtMs: rawFrameMs,
+      frameCount,
+      fps,
+      dragonState: controller.state,
+      breathStats: breath.stats,
+      envInfo,
+      materialState: materials._state,
+      lightingPreset: activeLightingPreset,
+      cameraMode,
+      cameraPos: camera.position,
+      cameraTarget: controls.target,
+      renderStats: rStats,
+      resInfo,
+      qualityMode: quality,
+      adaptiveTier: activeTier.id,
+    });
+
+    if (hud.isLogsOpen() && now - lastLogRefreshMs >= 250) {
+      lastLogRefreshMs = now;
+      hud.renderLogs(worldLogger);
+    }
+
     if (firstFrame) {
       firstFrame = false;
       if (loader) loader.classList.add('is-ready');
+      worldLogger.log(LOG_CATEGORIES.SYSTEM, 'boot.ready', {
+        loadTimeMs: Math.round(now - bootStartMs),
+        calls: rStats.calls,
+        triangles: rStats.triangles,
+      });
     }
     requestAnimationFrame(loop);
   }
@@ -374,6 +532,7 @@ function boot() {
     dr,
     lighting,
     qualityScaler,
+    worldLogger,
     scene,
     camera,
     controls,

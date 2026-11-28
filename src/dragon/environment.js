@@ -615,7 +615,8 @@ export function createDarkFantasyEnvironment(renderer, scene) {
     _s.set(scaleXZ, scaleY, scaleXZ);
     _m.compose(_p, _q, _s);
     pillarMatrices.push(_m.clone());
-    colliders.push({ x: px, z: pz, radius: 0.72 * scaleXZ });
+    // height = scaled prop top above baseY (pillar mesh tops out near 3.4 m before scaling)
+    colliders.push({ x: px, z: pz, radius: 0.72 * scaleXZ, baseY: py, height: 3.4 * scaleY });
   }
   propGeometries.push(...stampGeoInstances(pillarGeo, pillarMatrices, '#6c7486'));
   pillarGeo.dispose();
@@ -638,7 +639,7 @@ export function createDarkFantasyEnvironment(renderer, scene) {
     _m.compose(_p, _q, _s);
     spireMatrices.push(_m.clone());
     if (rad < 32) {
-      colliders.push({ x: px, z: pz, radius: 0.9 * sxz });
+      colliders.push({ x: px, z: pz, radius: 0.9 * sxz, baseY: py, height: 4.4 * sy });
     }
   }
   propGeometries.push(...stampGeoInstances(spireGeo, spireMatrices, '#384152'));
@@ -660,7 +661,7 @@ export function createDarkFantasyEnvironment(renderer, scene) {
     _s.set(scale, scale, scale);
     _m.compose(_p, _q, _s);
     treeMatrices.push(_m.clone());
-    colliders.push({ x: px, z: pz, radius: 0.52 * scale });
+    colliders.push({ x: px, z: pz, radius: 0.52 * scale, baseY: py, height: 3.2 * scale });
   }
   propGeometries.push(...stampGeoInstances(treeGeo, treeMatrices, '#433834'));
   treeGeo.dispose();
@@ -684,7 +685,7 @@ export function createDarkFantasyEnvironment(renderer, scene) {
     _m.compose(_p, _q, _s);
     boulderMatrices.push(_m.clone());
     if (sx > 0.95 && rad < 30) {
-      colliders.push({ x: px, z: pz, radius: 0.62 * sx });
+      colliders.push({ x: px, z: pz, radius: 0.62 * sx, baseY: py, height: 0.68 * Math.max(sx, sy, sz) });
     }
   }
   propGeometries.push(...stampGeoInstances(boulderGeo, boulderMatrices, '#5c6475'));

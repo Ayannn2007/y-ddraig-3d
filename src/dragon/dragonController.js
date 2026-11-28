@@ -8,7 +8,8 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const damp = (current, target, lambda, dt) =>
   lerp(current, target, 1 - Math.exp(-lambda * dt));
 
-const ARENA_RADIUS = 38;
+export const ARENA_RADIUS = 38;
+const ARENA_BRAKE_RATE = 12; // 1/s: how fast outward speed is cancelled at the arena rim
 const DRAGON_COLLISION_RADIUS = 0.72;
 const FLIGHT_MIN_ALTITUDE = 1.2;
 const FLIGHT_MAX_ALTITUDE = 10.0;
@@ -20,6 +21,20 @@ const BITE_DURATION = 0.7;
 const TAIL_WHIP_DURATION = 0.9;
 const TAKEOFF_DURATION = 0.48;
 const LAND_DURATION = 0.55;
+
+/**
+ * Fraction (0..1) of outward velocity cancelled this frame near the arena rim.
+ * Frame-rate independent (scaled by dt) and capped at 1 so it can never reverse the velocity.
+ */
+export function arenaEdgeBrake(pushFactor, dt) {
+  return Math.min(1, clamp01(pushFactor) * ARENA_BRAKE_RATE * Math.max(0, dt));
+}
+
+/** True when a dragon at height y is low enough to hit a collider (legacy colliders without height use the old 2.2 m rule). */
+export function colliderBlocks(c, y, groundY) {
+  if (typeof c.height === 'number') return y < (typeof c.baseY === 'number' ? c.baseY : groundY) + c.height;
+  return y - groundY <= 2.2;
+}
 
 /**
  * Interactive locomotion, terrain-pinned kinematics, collision, flight, and combat controller
@@ -87,6 +102,17 @@ export function createDragonController(rig, breathFx, materials, audio, worldEnv
   const breathDirWorld = new THREE.Vector3(0, 0, 1);
   const headWorldPos = new THREE.Vector3();
   const forwardDir = new THREE.Vector3(0, 0, 1);
+  const teleOut = {
+    worldPos: new THREE.Vector3(),
+    headWorldPos: new THREE.Vector3(),
+    forwardDir: new THREE.Vector3(0, 0, 1),
+    speed: 0,
+    altitude: 0,
+    mode: 'perched',
+    animState: 'IDLE_STALK',
+    breathStage: 'idle',
+    cameraShake: 0,
+  };
 
   const anim = createAnimStateMachine(rig, {
     getTerrainHeight,
@@ -238,9 +264,25 @@ export function createDragonController(rig, breathFx, materials, audio, worldEnv
     if (name === 'breath') {
       virtualBreathHeld = isDown;
       if (isDown) triggerAction('breath');
+      else if (!breathHeldKey && !breathHeldPointer) state.breathTimer = 0; // no 1.8 s latch after release
       return;
     }
     if (isDown) triggerAction(name);
+  }
+
+  /** Drop every held key / pointer / virtual input (window blur, tab hidden). */
+  function releaseAllInputs() {
+    for (const k of Object.keys(state.input)) state.input[k] = false;
+    breathHeldKey = false;
+    breathHeldPointer = false;
+    virtualBreathHeld = false;
+    if (state.isBreathing) state.breathTimer = 0;
+  }
+
+  /** Zero-alloc copy of the flame mouth position and direction (world space). */
+  function getBreathRay(outOrigin, outDir) {
+    outOrigin.copy(breathOriginWorld);
+    outDir.copy(breathDirWorld);
   }
 
   function setManualPose(partial = {}) {
@@ -375,9 +417,11 @@ export function createDragonController(rig, breathFx, materials, audio, worldEnv
 
   function resolvePillarCollisions() {
     const colliders = getColliders();
-    if (!colliders.length || state.altitude > 2.2) return;
+    if (!colliders.length) return;
+    const gy = getTerrainHeight(state.position.x, state.position.z);
     for (let i = 0; i < colliders.length; i++) {
       const c = colliders[i];
+      if (!colliderBlocks(c, state.position.y, gy)) continue;
       const dx = state.position.x - c.x;
       const dz = state.position.z - c.z;
       const minDist = (c.radius || 0.7) + DRAGON_COLLISION_RADIUS;
@@ -425,26 +469,31 @@ export function createDragonController(rig, breathFx, materials, audio, worldEnv
       const nz = state.position.z / radialDist;
       const outDot = state.velocity.x * nx + state.velocity.z * nz;
       if (outDot > 0) {
-        const pushFactor = clamp01((radialDist - (ARENA_RADIUS - 2.5)) / 2.5);
-        state.velocity.x -= nx * outDot * pushFactor * 1.15;
-        state.velocity.z -= nz * outDot * pushFactor * 1.15;
+        const k = arenaEdgeBrake((radialDist - (ARENA_RADIUS - 2.5)) / 2.5, dt);
+        state.velocity.x -= nx * outDot * k;
+        state.velocity.z -= nz * outDot * k;
       }
     }
 
     const groundY = getTerrainHeight(state.position.x, state.position.z);
     if (isFlying) {
       const climbInput = (state.input.up ? 1 : 0) - (state.input.down ? 1 : 0);
+      if (climbInput < 0 && targetAltitude > state.position.y) {
+        // Cancel residual climb target buffer immediately so pressing C descends right away
+        targetAltitude = state.position.y;
+      }
       targetAltitude = clamp(
-        targetAltitude + climbInput * 3.2 * boostMult * dt,
+        targetAltitude + climbInput * 3.4 * boostMult * dt,
         groundY + 0.15,
-        groundY + FLIGHT_MAX_ALTITUDE,
+        Math.min(groundY + FLIGHT_MAX_ALTITUDE, state.position.y + 1.15),
       );
       if (state.input.down && targetAltitude <= groundY + 0.35 && state.position.y <= groundY + 0.45) {
         enterPerchedMode();
       } else {
         const altError = targetAltitude - state.position.y;
         const desiredVy = clamp(altError * 3.6, -4.5, 4.6);
-        state.velocity.y = damp(state.velocity.y, desiredVy, 5.5, dt);
+        const vyLambda = climbInput < 0 && state.velocity.y > 0 ? 18.0 : 5.5;
+        state.velocity.y = damp(state.velocity.y, desiredVy, vyLambda, dt);
       }
     } else {
       targetAltitude = groundY;
@@ -557,17 +606,16 @@ export function createDragonController(rig, breathFx, materials, audio, worldEnv
       audio.setBreathActive(animOut.breathIntensity);
     }
 
-    return {
-      worldPos: state.position.clone(),
-      headWorldPos: headWorldPos.clone(),
-      forwardDir: forwardDir.clone(),
-      speed: state.speed,
-      altitude: state.altitude,
-      mode: state.mode,
-      animState: state.animState,
-      breathStage: state.breathStage,
-      cameraShake: state.cameraShake,
-    };
+    teleOut.worldPos.copy(state.position);
+    teleOut.headWorldPos.copy(headWorldPos);
+    teleOut.forwardDir.copy(forwardDir);
+    teleOut.speed = state.speed;
+    teleOut.altitude = state.altitude;
+    teleOut.mode = state.mode;
+    teleOut.animState = state.animState;
+    teleOut.breathStage = state.breathStage;
+    teleOut.cameraShake = state.cameraShake;
+    return teleOut;
   }
 
   return {
@@ -579,6 +627,8 @@ export function createDragonController(rig, breathFx, materials, audio, worldEnv
     triggerAction,
     setManualPose,
     setLookTarget,
+    releaseAllInputs,
+    getBreathRay,
     update,
     reset,
   };

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 
 const MAX_FLAME_PARTICLES = 240;
+/** Full-strength flame stream length in metres (the plasma cone's scaled length); gameplay uses it as breath range. */
+export const BREATH_FLAME_REACH = 5.4;
 const MAX_SMOKE_PARTICLES = 120;
 const MAX_SCORCH_DECALS = 36;
 
@@ -700,7 +702,7 @@ export function createBreathEffect(scene) {
     tangentUp.crossVectors(dirNorm, tangentRight).normalize();
 
     // Terrain ray march from origin along breath direction (zero alloc)
-    const maxJetLen = 5.4;
+    const maxJetLen = BREATH_FLAME_REACH;
     let hitFound = false;
     let hitDist = maxJetLen;
 
