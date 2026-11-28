@@ -18,6 +18,7 @@ import { createDragonAudio } from '../src/dragon/audio.js';
 import { loadBlenderAttachments } from '../src/dragon/blenderLoader.js';
 import { DRAGON_STATES, solveTwoBoneLegIK } from '../src/dragon/animStateMachine.js';
 import { createDarkFantasyEnvironment, getTerrainHeight, optimizeDragonShadowCasters } from '../src/dragon/environment.js';
+import { createAdaptiveQualityScaler, ADAPTIVE_TIERS } from '../src/dragon/main.js';
 
 const ROOT = process.cwd();
 const results = [];
@@ -583,6 +584,93 @@ await runCheck('11. Phase 4 dark-fantasy terrain continuity, pillar collision pu
   rig.dispose();
   mats.dispose();
   env.dispose();
+});
+
+await runCheck('12. Phase 5 controls, all 13 states, adaptive quality scaler & dist build artifacts', () => {
+  // Verify all 13 required animation states exist
+  assert.equal(Object.keys(DRAGON_STATES).length, 13, 'All 13 animation states must be defined');
+
+  // Verify 3-tier adaptive quality scaler steps HIGH -> MEDIUM -> LOW on sustained FPS < 35 (> 3s)
+  const applied = [];
+  const scaler = createAdaptiveQualityScaler({ onApplyTier: (cfg) => applied.push(cfg.id) });
+  assert.equal(scaler.getTier().id, 'HIGH');
+  assert.equal(ADAPTIVE_TIERS.length, 3);
+
+  // Brief dip (2.0s) must NOT trigger downgrade
+  for (let i = 0; i < 20; i++) scaler.update(0.1, 28);
+  assert.equal(scaler.getTier().id, 'HIGH');
+
+  // Recovery above 35 FPS decays accumulator; sustained > 3s below 35 steps down to MEDIUM then LOW
+  for (let i = 0; i < 20; i++) scaler.update(0.1, 28);
+  assert.equal(scaler.getTier().id, 'MEDIUM');
+
+  for (let i = 0; i < 35; i++) scaler.update(0.1, 24);
+  assert.equal(scaler.getTier().id, 'LOW');
+  assert.deepEqual(applied, ['MEDIUM', 'LOW']);
+
+  // Verify Phase 5 keyboard scheme end-to-end on controller: F=breath, R=roar, E=bite, Q=tailWhip, G=wingFold
+  const scene = new THREE.Scene();
+  const mats = createDragonMaterials(null, 'damascusGunmetal');
+  const rig = createDragonRig(mats);
+  const fx = createBreathEffect(scene);
+  const ctrl = createDragonController(rig, fx, mats, null, null);
+
+  ctrl.setKey('KeyF', true);
+  for (let i = 0; i < 25; i++) ctrl.update(0.02);
+  assert.equal(ctrl.state.breathStage, 'stream', 'Hold KeyF must stream flame breath');
+  ctrl.setKey('KeyF', false);
+  for (let i = 0; i < 40; i++) ctrl.update(0.02);
+
+  ctrl.setKey('KeyE', true);
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.animState, DRAGON_STATES.BITE, 'KeyE must trigger bite');
+  ctrl.setKey('KeyE', false);
+  for (let i = 0; i < 60; i++) ctrl.update(0.016);
+
+  ctrl.setKey('KeyQ', true);
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.animState, DRAGON_STATES.TAIL_WHIP, 'KeyQ must trigger tailWhip');
+  ctrl.setKey('KeyQ', false);
+  for (let i = 0; i < 60; i++) ctrl.update(0.016);
+
+  ctrl.setKey('KeyR', true);
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.animState, DRAGON_STATES.ROAR_THREAT, 'KeyR must trigger roar');
+  ctrl.setKey('KeyR', false);
+
+  ctrl.setKey('KeyG', true);
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.isWingFolded, true, 'KeyG must toggle wing fold');
+  ctrl.setKey('KeyG', false);
+  ctrl.setKey('KeyG', true);
+  ctrl.update(0.016);
+  ctrl.setKey('KeyG', false);
+
+  // Verify Space climb -> KeyC descend flight control
+  ctrl.setKey('Space', true);
+  for (let i = 0; i < 45; i++) ctrl.update(0.02);
+  ctrl.setKey('Space', false);
+  const peakAlt = ctrl.state.altitude;
+  assert.ok(peakAlt > 1.5, `Holding Space should climb into flight, got altitude=${peakAlt}`);
+
+  ctrl.setKey('KeyC', true);
+  for (let i = 0; i < 45; i++) ctrl.update(0.02);
+  ctrl.setKey('KeyC', false);
+  assert.ok(ctrl.state.altitude < peakAlt, `Holding KeyC should descend from ${peakAlt}, got ${ctrl.state.altitude}`);
+
+  // Verify built dist/ bundle & required public/models + public/draco assets
+  const distDir = path.join(ROOT, 'dist');
+  if (fs.existsSync(distDir)) {
+    assert.ok(fs.existsSync(path.join(distDir, 'index.html')), 'dist/index.html missing');
+    assert.ok(fs.existsSync(path.join(distDir, 'draco', 'draco_decoder.wasm')), 'dist/draco/draco_decoder.wasm missing');
+    assert.ok(fs.existsSync(path.join(distDir, 'draco', 'draco_wasm_wrapper.js')), 'dist/draco/draco_wasm_wrapper.js missing');
+    const glbs = fs.readdirSync(path.join(distDir, 'models')).filter((f) => f.endsWith('.glb'));
+    assert.equal(glbs.length, 7, `Expected 7 GLB files in dist/models, found ${glbs.length}`);
+  }
+
+  fx.dispose();
+  rig.dispose();
+  mats.dispose();
 });
 
 const passed = results.filter((r) => r.ok).length;
