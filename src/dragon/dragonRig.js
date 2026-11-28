@@ -183,6 +183,7 @@ function buildWing(materials, side, scaleGeom) {
   wristRing.rotation.y = Math.PI * 0.5;
 
   const alula = addMesh(wrist, createSpikeGeometry(0.075, 0.014, 0.032), materials.clawMetal);
+  alula.name = 'fallbackWristSpur';
   alula.position.set(side * 0.02, 0.02, 0.022);
   alula.rotation.z = -side * 0.5;
 
@@ -300,6 +301,7 @@ export function createDragonRig(materials) {
   tail.joints[0].position.set(0, -0.02, -0.46);
   bodyPivot.add(tail.joints[0]);
   const tailTip = createTailBladeTip(materials);
+  tailTip.name = 'fallbackTailTip';
   tail.joints[13].add(tailTip);
   tailTip.position.set(0, 0, -tail.segLen);
 

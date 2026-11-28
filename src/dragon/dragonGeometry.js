@@ -660,6 +660,7 @@ function createEyeAssembly(materials, side) {
   const pupil = setShadowFlags(new THREE.Mesh(pupilGeom, materials.hornMetal), false, false);
   pupil.position.z = 0.013;
   eyeGroup.add(pupil);
+  eyeGroup.userData.pupil = pupil;
 
   const lensGeom = new THREE.SphereGeometry(0.0245, 18, 14, 0, TWO_PI, 0, Math.PI * 0.55);
   lensGeom.rotateX(Math.PI * 0.5);
@@ -704,6 +705,7 @@ export function createSculptedHeadParts(materials) {
   const nasalHorn = setShadowFlags(
     new THREE.Mesh(createSpikeGeometry(0.058, 0.014, 0.028), materials.hornMetal),
   );
+  nasalHorn.name = 'fallbackSkullHorns';
   nasalHorn.position.set(0, 0.045, 0.328);
   nasalHorn.rotation.x = -0.35;
   headGroup.add(nasalHorn);
@@ -769,11 +771,13 @@ export function createSculptedHeadParts(materials) {
 
   for (const side of [-1, 1]) {
     const pHorn = setShadowFlags(new THREE.Mesh(primaryHornGeom, materials.hornMetal));
+    pHorn.name = 'fallbackSkullHorns';
     pHorn.position.set(side * 0.068, 0.112, -0.055);
     pHorn.scale.x = side;
     headGroup.add(pHorn);
 
     const sHorn = setShadowFlags(new THREE.Mesh(secondaryHornGeom, materials.hornMetal));
+    sHorn.name = 'fallbackSkullHorns';
     sHorn.position.set(side * 0.095, 0.068, -0.015);
     sHorn.scale.x = side;
     sHorn.rotation.z = -side * 0.28;
@@ -851,6 +855,7 @@ export function createSculptedHeadParts(materials) {
   for (const side of [-1, 1]) {
     for (const t of upperToothCoords) {
       const fang = setShadowFlags(new THREE.Mesh(upperFangGeom, materials.clawMetal));
+      fang.name = 'fallbackUpperFangs';
       fang.position.set(side * t.x, -0.006, t.z);
       fang.rotation.x = Math.PI;
       fang.scale.setScalar(t.s);
@@ -877,6 +882,7 @@ export function createSculptedHeadParts(materials) {
   const chinSpikeGeom = createSpikeGeometry(0.055, 0.012, 0.028);
   for (const side of [-1, 1]) {
     const spike = setShadowFlags(new THREE.Mesh(chinSpikeGeom, materials.hornMetal));
+    spike.name = 'fallbackLowerSpikes';
     spike.position.set(side * 0.024, -0.032, 0.25);
     spike.rotation.x = Math.PI - 0.38;
     spike.rotation.z = side * 0.14;
@@ -896,6 +902,7 @@ export function createSculptedHeadParts(materials) {
   for (const side of [-1, 1]) {
     for (const t of lowerToothCoords) {
       const fang = setShadowFlags(new THREE.Mesh(lowerFangGeom, materials.clawMetal));
+      fang.name = 'fallbackLowerSpikes';
       fang.position.set(side * t.x, 0.008, t.z);
       fang.scale.setScalar(t.s);
       jawGroup.add(fang);
@@ -1041,6 +1048,7 @@ export function createTorsoGeometryParts(materials) {
 
   for (const side of [-1, 1]) {
     const pauldronGroup = new THREE.Group();
+    pauldronGroup.name = 'fallbackShoulderPauldron';
     pauldronGroup.position.set(side * 0.21, 0.055, 0.26);
     pauldronGroup.rotation.set(0.18, side * 0.18, -side * 0.55);
 
@@ -1075,6 +1083,7 @@ export function createTorsoGeometryParts(materials) {
     const z = 0.37 - t * 0.8;
     const topPt = sampleTorsoCrossSection(z, Math.PI * 0.5);
     const blade = setShadowFlags(new THREE.Mesh(dorsalBladeGeom, materials.hornMetal));
+    blade.name = 'fallbackSpineBlade';
     blade.position.set(0, topPt.y - 0.01, z);
     const s = 0.74 + 0.46 * Math.sin(t * Math.PI * 0.85 + 0.2);
     blade.scale.set(s, s, s);

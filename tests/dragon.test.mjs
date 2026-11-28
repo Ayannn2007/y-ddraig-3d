@@ -8,18 +8,21 @@ import {
   createDragonMaterials,
   applyAlloyPreset,
   updateMaterialParams,
+  updateFurnaceAndEyes,
 } from '../src/dragon/materials.js';
 import { createDragonRig } from '../src/dragon/dragonRig.js';
 import { createBreathEffect } from '../src/dragon/breathFx.js';
 import { createDragonController } from '../src/dragon/dragonController.js';
 import { QUALITY_MODES, SharpnessShader } from '../src/dragon/renderer.js';
+import { createDragonAudio } from '../src/dragon/audio.js';
+import { loadBlenderAttachments } from '../src/dragon/blenderLoader.js';
 
 const ROOT = process.cwd();
 const results = [];
 
-function runCheck(name, fn) {
+async function runCheck(name, fn) {
   try {
-    fn();
+    await fn();
     results.push({ name, ok: true });
     console.log(`PASS  ${name}`);
   } catch (err) {
@@ -373,6 +376,50 @@ runCheck('7. Anatomy: wings are large and all four talons rest on the stage', ()
   }
   rig.dispose();
   materials.dispose();
+});
+
+await runCheck('8. Phase 1: socket_spec.json, Blender GLBs, Draco decoders, furnace & audio engine', async () => {
+  const specPath = path.join(ROOT, 'scripts/blender/socket_spec.json');
+  assert.ok(fs.existsSync(specPath), 'Missing scripts/blender/socket_spec.json');
+  const spec = JSON.parse(fs.readFileSync(specPath, 'utf8'));
+  for (const k of ['skull', 'upperJaw', 'lowerJaw', 'neck', 'thorax', 'spine', 'wingWrists', 'tailTip']) {
+    assert.ok(spec.sockets && spec.sockets[k], `Missing socket ${k} in socket_spec.json`);
+  }
+
+  const expectedGlbs = [
+    'skull_horns_crest.glb',
+    'upper_jaw_fangs.glb',
+    'lower_jaw_spikes.glb',
+    'spine_ridge_plates.glb',
+    'shoulder_pauldron.glb',
+    'wing_wrist_spur.glb',
+    'tail_spade_fluke.glb',
+  ];
+  for (const f of expectedGlbs) {
+    const p = path.join(ROOT, 'public/models', f);
+    assert.ok(fs.existsSync(p) && fs.statSync(p).size > 200, `Missing/empty GLB ${f}`);
+  }
+  assert.ok(fs.existsSync(path.join(ROOT, 'public/draco/draco_decoder.wasm')), 'Missing draco_decoder.wasm');
+  assert.ok(fs.existsSync(path.join(ROOT, 'public/draco/draco_wasm_wrapper.js')), 'Missing draco_wasm_wrapper.js');
+
+  const mats = createDragonMaterials(null);
+  updateFurnaceAndEyes(mats, 1.0, 0.35);
+  assert.equal(mats._state.heatIntensity, 1.0);
+  assert.equal(mats._state.pupilScale, 0.35);
+  mats.dispose();
+
+  const audio = createDragonAudio();
+  audio.unlock();
+  audio.triggerRoar();
+  audio.triggerFootstep(1.0);
+  audio.triggerWingFlap(1.0);
+  audio.setBreathActive(0.8);
+  audio.dispose();
+
+  const rig = createDragonRig(createDragonMaterials(null));
+  const res = await loadBlenderAttachments(rig, createDragonMaterials(null));
+  assert.ok(Array.isArray(res.loaded), 'blenderLoader safe in Node');
+  rig.dispose();
 });
 
 const passed = results.filter((r) => r.ok).length;

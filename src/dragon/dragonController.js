@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { updateFurnaceAndEyes } from './materials.js';
 
 const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -19,7 +20,7 @@ const TAIL_WHIP_DURATION = 0.85;
  * Creates the interactive kinematics, locomotion, flight, and manual pose controller
  * for the articulated metallic dragon rig.
  */
-export function createDragonController(rig, breathFx, materials) {
+export function createDragonController(rig, breathFx, materials, audio) {
   const state = {
     mode: 'perched',
     position: new THREE.Vector3(0, 0, 0),
@@ -167,6 +168,7 @@ export function createDragonController(rig, breathFx, materials) {
       case 'roar':
         state.isRoaring = true;
         state.roarTimer = ROAR_DURATION;
+        if (audio) audio.triggerRoar();
         break;
       case 'breath':
         state.isBreathing = true;
@@ -175,6 +177,7 @@ export function createDragonController(rig, breathFx, materials) {
       case 'tailWhip':
         state.isTailWhipping = true;
         state.tailWhipTimer = TAIL_WHIP_DURATION;
+        if (audio) audio.triggerTailWhip();
         break;
       case 'toggleWingFold':
         state.isWingFolded = !state.isWingFolded;
@@ -787,17 +790,20 @@ export function createDragonController(rig, breathFx, materials) {
       );
     }
 
-    // Forge glow pulse & flare
-    if (materials?.forgeGlow) {
-      const baseForge = materials._state?.forgeIntensity ?? 2.4;
-      const idlePulse = 0.92 + 0.14 * Math.sin(simTime * 2.8);
-      const flare = Math.max(smoothRoarBlend * 2.4, breathEnv * 3.1);
-      materials.forgeGlow.emissiveIntensity = baseForge * idlePulse + flare;
+    // Internal molten furnace glow & predatory slit-pupil dilation
+    const idlePulse = 0.15 + 0.12 * (0.5 + 0.5 * Math.sin(simTime * 2.1));
+    const heatIntensity = clamp01(Math.max(idlePulse, smoothRoarBlend * 0.78, breathEnv));
+    const pupilScale = clamp(1.05 - Math.max(smoothRoarBlend * 0.55, breathEnv * 0.65), 0.32, 1.1);
+    updateFurnaceAndEyes(materials, heatIntensity, pupilScale);
+    if (rig.headParts?.leftEye?.userData?.pupil) {
+      rig.headParts.leftEye.userData.pupil.scale.x = pupilScale;
     }
-    if (materials?.eyeIris) {
-      const baseForge = materials._state?.forgeIntensity ?? 2.4;
-      const flare = Math.max(smoothRoarBlend * 1.4, breathEnv * 1.8);
-      materials.eyeIris.emissiveIntensity = baseForge * 1.4 + flare;
+    if (rig.headParts?.rightEye?.userData?.pupil) {
+      rig.headParts.rightEye.userData.pupil.scale.x = pupilScale;
+    }
+    if (audio) {
+      audio.setIdleRumble(idleBreath, heatIntensity);
+      audio.setBreathActive(breathEnv);
     }
   }
 

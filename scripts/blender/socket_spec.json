@@ -1,0 +1,108 @@
+{
+  "version": "2.0.0",
+  "conventions": {
+    "forwardAxis": "+Z",
+    "upAxis": "+Y",
+    "rightAxis": "-X",
+    "leftAxis": "+X",
+    "scaleUnits": "meters",
+    "perchedBodyHeight": 0.54,
+    "wingRootScale": 1.7
+  },
+  "budget": {
+    "maxTotalBlenderTriangles": 22000,
+    "perAssetTargetTriangles": {
+      "skull_horns_crest": 5200,
+      "jaw_fangs_spikes": 3600,
+      "spine_ridge_plates": 4200,
+      "shoulder_pauldron": 3600,
+      "wing_wrist_spur": 2200,
+      "tail_spade_fluke": 2800
+    }
+  },
+  "sockets": {
+    "skull": {
+      "parent": "headParts.headGroup",
+      "mountOn": "neckJoints[6]",
+      "mountOffset": [0.0, 0.02, 0.1],
+      "craniumRadius": 0.128,
+      "hornSockets": {
+        "left": [0.068, 0.112, -0.055],
+        "right": [-0.068, 0.112, -0.055],
+        "baseRadius": 0.039
+      },
+      "browCrestSockets": {
+        "left": [0.088, 0.074, 0.052],
+        "right": [-0.088, 0.074, 0.052]
+      },
+      "nasalCrest": [0.0, 0.092, 0.16],
+      "attachmentGlb": "skull_horns_crest.glb",
+      "attachmentPivot": [0.0, 0.0, 0.0]
+    },
+    "upperJaw": {
+      "parent": "headParts.headGroup",
+      "fangZRange": [0.11, 0.345],
+      "fangXSpan": [0.018, 0.066],
+      "snoutTip": [0.0, 0.0, 0.402],
+      "attachmentGlb": "jaw_fangs_spikes.glb",
+      "attachmentPivot": [0.0, 0.0, 0.0]
+    },
+    "lowerJaw": {
+      "parent": "headParts.jawGroup",
+      "hingeOffsetFromHead": [0.0, -0.035, -0.02],
+      "mandibleRadius": 0.09,
+      "mandibleLength": 0.384,
+      "chinSpikeOffset": [0.0, -0.032, 0.25],
+      "attachmentGlb": "jaw_fangs_spikes.glb",
+      "attachmentPivot": [0.0, 0.0, 0.0]
+    },
+    "neck": {
+      "parent": "neckJoints[0..6]",
+      "mountOn": "bodyPivot",
+      "mountOffset": [0.0, 0.16, 0.4],
+      "segments": 7,
+      "segmentLength": 0.105,
+      "radiusStart": 0.09,
+      "radiusEnd": 0.058
+    },
+    "thorax": {
+      "parent": "torsoGroup",
+      "bodyPivotOffset": [0.0, 0.54, 0.0],
+      "zRange": [-0.48, 0.46],
+      "chestRadiusX": 0.24,
+      "chestRadiusYTop": 0.22,
+      "chestRadiusYBot": 0.19,
+      "pauldronSockets": {
+        "left": [0.21, 0.055, 0.26],
+        "right": [-0.21, 0.055, 0.26],
+        "radius": 0.14
+      },
+      "attachmentGlb": "shoulder_pauldron.glb",
+      "attachmentPivot": [0.0, 0.0, 0.0]
+    },
+    "spine": {
+      "parent": "torsoGroup / neckJoints / tailJoints",
+      "torsoTopCurve": { "zStart": 0.37, "zEnd": -0.43, "yPeak": 0.23 },
+      "attachmentGlb": "spine_ridge_plates.glb",
+      "attachmentPivot": [0.0, 0.0, 0.0]
+    },
+    "wingWrists": {
+      "parent": "wings.left.wrist / wings.right.wrist",
+      "wingMountOnBody": [0.16, 0.34, 0.12],
+      "wristRadius": 0.042,
+      "spurOffset": [0.02, 0.02, 0.022],
+      "attachmentGlb": "wing_wrist_spur.glb",
+      "attachmentPivot": [0.0, 0.0, 0.0]
+    },
+    "tailTip": {
+      "parent": "tailJoints[13]",
+      "segments": 14,
+      "segmentLength": 0.1,
+      "mountOffset": [0.0, 0.0, -0.1],
+      "collarRadius": 0.036,
+      "bladeLength": 0.365,
+      "attachmentGlb": "tail_spade_fluke.glb",
+      "attachmentPivot": [0.0, 0.0, 0.0]
+    }
+  }
+}

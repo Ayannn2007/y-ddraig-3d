@@ -39,15 +39,15 @@ export const SharpnessShader = {
     void main() {
       vec2 texel = 1.0 / max(uResolution, vec2(1.0));
       vec4 texelCenter = texture2D(tDiffuse, vUv);
-      vec3 c  = texelCenter.rgb;
-      vec3 n  = texture2D(tDiffuse, vUv + vec2(0.0, texel.y)).rgb;
-      vec3 s  = texture2D(tDiffuse, vUv - vec2(0.0, texel.y)).rgb;
-      vec3 e  = texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb;
-      vec3 w  = texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb;
-      vec3 ne = texture2D(tDiffuse, vUv + vec2(texel.x, texel.y)).rgb;
-      vec3 nw = texture2D(tDiffuse, vUv + vec2(-texel.x, texel.y)).rgb;
-      vec3 se = texture2D(tDiffuse, vUv + vec2(texel.x, -texel.y)).rgb;
-      vec3 sw = texture2D(tDiffuse, vUv + vec2(-texel.x, -texel.y)).rgb;
+      vec3 c  = max(texelCenter.rgb, vec3(0.0));
+      vec3 n  = max(texture2D(tDiffuse, vUv + vec2(0.0, texel.y)).rgb, vec3(0.0));
+      vec3 s  = max(texture2D(tDiffuse, vUv - vec2(0.0, texel.y)).rgb, vec3(0.0));
+      vec3 e  = max(texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb, vec3(0.0));
+      vec3 w  = max(texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb, vec3(0.0));
+      vec3 ne = max(texture2D(tDiffuse, vUv + vec2(texel.x, texel.y)).rgb, vec3(0.0));
+      vec3 nw = max(texture2D(tDiffuse, vUv + vec2(-texel.x, texel.y)).rgb, vec3(0.0));
+      vec3 se = max(texture2D(tDiffuse, vUv + vec2(texel.x, -texel.y)).rgb, vec3(0.0));
+      vec3 sw = max(texture2D(tDiffuse, vUv + vec2(-texel.x, -texel.y)).rgb, vec3(0.0));
 
       vec3 mn = min(c, min(min(n, s), min(e, w)));
       vec3 mx = max(c, max(max(n, s), max(e, w)));
