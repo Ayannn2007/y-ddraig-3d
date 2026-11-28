@@ -2,7 +2,6 @@ import * as THREE from 'three';
 
 const TWO_PI = Math.PI * 2;
 
-// Pre-allocated scratch vectors for zero-allocation per-frame wing membrane updates
 const _scratchA = new THREE.Vector3();
 const _scratchB = new THREE.Vector3();
 const _scratchP = new THREE.Vector3();
@@ -23,7 +22,7 @@ function setShadowFlags(obj, cast = true, receive = true) {
   return obj;
 }
 
-function mergeGeometries(geometries) {
+export function mergeGeometries(geometries) {
   const nonIndexed = geometries.map((g) => (g.index ? g.toNonIndexed() : g));
   let totalVerts = 0;
   for (const g of nonIndexed) {
@@ -171,8 +170,7 @@ function computeParallelFrames(curve, segments) {
   const binormals = [];
 
   for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    tangents.push(curve.getTangentAt(t).normalize());
+    tangents.push(curve.getTangentAt(i / segments).normalize());
   }
 
   const t0 = tangents[0];
@@ -206,10 +204,6 @@ function computeParallelFrames(curve, segments) {
   return { tangents, normals, binormals };
 }
 
-/**
- * Creates a chamfered, arched hexagonal armor plate instead of a crude rectangular box,
- * ensuring every plate edge catches sharp metallic specular highlights.
- */
 export function createBeveledPlateGeometry(width, height, length, bevel = 0.005, camber = 0.004, taperFront = 0.86) {
   const hw = width * 0.5;
   const hh = height * 0.5;
@@ -217,11 +211,10 @@ export function createBeveledPlateGeometry(width, height, length, bevel = 0.005,
   const b = Math.min(bevel, hw * 0.35, hh * 0.45, hl * 0.25);
 
   const stations = [
-    { z: -hl, s: 1 - b / Math.max(hl, 1e-4) * 0.5, scaleX: 1.0, arch: 0 },
+    { z: -hl, s: 1 - (b / Math.max(hl, 1e-4)) * 0.5, scaleX: 1.0, arch: 0 },
     { z: -hl + b, s: 1.0, scaleX: 1.0, arch: camber * 0.45 },
-    { z: 0, s: 1.0, scaleX: 0.5 * (1 + taperFront), arch: camber },
     { z: hl - b, s: 1.0, scaleX: taperFront, arch: camber * 0.45 },
-    { z: hl, s: 1 - b / Math.max(hl, 1e-4) * 0.5, scaleX: taperFront, arch: 0 },
+    { z: hl, s: 1 - (b / Math.max(hl, 1e-4)) * 0.5, scaleX: taperFront, arch: 0 },
   ];
 
   const rings = stations.map(({ z, s, scaleX, arch }) => {
@@ -234,29 +227,19 @@ export function createBeveledPlateGeometry(width, height, length, bevel = 0.005,
       new THREE.Vector3(wIn, -hOut + arch * 0.2, z),
       new THREE.Vector3(wOut, -hIn + arch * 0.4, z),
       new THREE.Vector3(wOut, hIn + arch * 0.6, z),
-      new THREE.Vector3(wIn, hOut + arch, z),
       new THREE.Vector3(0, hOut + arch * 1.35, z),
-      new THREE.Vector3(-wIn, hOut + arch, z),
       new THREE.Vector3(-wOut, hIn + arch * 0.6, z),
       new THREE.Vector3(-wOut, -hIn + arch * 0.4, z),
     ];
   });
 
-  return buildLoftedGeometry(rings, {
-    closedStart: true,
-    closedEnd: true,
-    sharpFacets: true,
-  });
+  return buildLoftedGeometry(rings, { closedStart: true, closedEnd: true, sharpFacets: true });
 }
 
-/**
- * Builds a sculpted, chamfered metallic gauntlet / vertebral armor shell along +Z or +X.
- * Adds muscular swell, dorsal armor ridge keel, and faceted side bevels.
- */
 export function createArmoredLimbShellGeometry(length, r0, r1, ridgeHeight = 0.008, axis = 'x', side = 1) {
-  const segs = 12;
+  const segs = 10;
   const rings = [];
-  const steps = 6;
+  const steps = 5;
 
   for (let i = 0; i < steps; i++) {
     const t = i / (steps - 1);
@@ -272,68 +255,42 @@ export function createArmoredLimbShellGeometry(length, r0, r1, ridgeHeight = 0.0
 
       let u = cosT * r * 0.94;
       let v = sinT * r * 1.04;
-      // Dorsal keel ridge along +Y
-      if (sinT > 0.72) {
-        v += ridgeHeight * (1 - t * 0.35) * ((sinT - 0.72) / 0.28);
-      }
-      // Subtle beveled lateral armor facet
-      if (Math.abs(cosT) > 0.85) {
-        u *= 0.92;
-      }
+      if (sinT > 0.72) v += ridgeHeight * (1 - t * 0.35) * ((sinT - 0.72) / 0.28);
+      if (Math.abs(cosT) > 0.85) u *= 0.92;
 
-      if (axis === 'x') {
-        ring.push(new THREE.Vector3(pos, v, u));
-      } else {
-        ring.push(new THREE.Vector3(u, v, pos));
-      }
+      if (axis === 'x') ring.push(new THREE.Vector3(pos, v, u));
+      else ring.push(new THREE.Vector3(u, v, pos));
     }
     rings.push(ring);
   }
 
-  return buildLoftedGeometry(rings, {
-    closedStart: true,
-    closedEnd: true,
-    sharpFacets: true,
-  });
+  return buildLoftedGeometry(rings, { closedStart: true, closedEnd: true, sharpFacets: true });
 }
 
 /**
- * Sharp beveled lancet/diamond 3D metallic scale (~42 triangles, ~0.048 units long)
- * with raised central dorsal keel, dual bevel shoulders, and subtle hooked tip.
+ * Crisp 16-triangle faceted diamond/lancet 3D metallic scale (~0.052 units)
+ * with raised central dorsal keel for high-contrast instancing under strict poly budgets.
  */
 export function createScaleGeometry() {
   const specs = [
-    { z: 0.015, w: 0.0115, h: 0.0055, drop: 0.0014 },
-    { z: 0.005, w: 0.0168, h: 0.0115, drop: 0.0006 },
-    { z: -0.008, w: 0.0135, h: 0.0102, drop: -0.0004 },
-    { z: -0.019, w: 0.0072, h: 0.0058, drop: -0.0018 },
+    { z: 0.015, w: 0.012, h: 0.0055, drop: 0.0014 },
+    { z: 0.002, w: 0.0175, h: 0.012, drop: 0.0005 },
+    { z: -0.014, w: 0.011, h: 0.0082, drop: -0.0012 },
   ];
 
   const rings = specs.map(({ z, w, h, drop }) => [
     new THREE.Vector3(-w, -drop, z),
-    new THREE.Vector3(0, -drop * 1.2 - 0.0015, z),
     new THREE.Vector3(w, -drop, z),
-    new THREE.Vector3(w * 0.56, h * 0.62, z),
     new THREE.Vector3(0, h, z),
-    new THREE.Vector3(-w * 0.56, h * 0.62, z),
   ]);
 
-  const tip = new THREE.Vector3(0, -0.005, -0.033);
-
-  return buildLoftedGeometry(rings, {
-    closedStart: true,
-    closedEnd: true,
-    endApex: tip,
-    sharpFacets: true,
-  });
+  const tip = new THREE.Vector3(0, -0.005, -0.034);
+  return buildLoftedGeometry(rings, { closedStart: true, closedEnd: true, endApex: tip, sharpFacets: true });
 }
 
-/**
- * Custom swept-back fluted dorsal spine blade geometry with razor ridge edge.
- */
 export function createSpikeGeometry(height = 0.12, baseRadius = 0.028, sweepBack = 0.06) {
-  const radialSegs = 12;
-  const heightSegs = 7;
+  const radialSegs = 8;
+  const heightSegs = 5;
   const rings = [];
 
   for (let r = 0; r < heightSegs; r++) {
@@ -347,7 +304,6 @@ export function createSpikeGeometry(height = 0.12, baseRadius = 0.028, sweepBack
       const theta = (s / radialSegs) * TWO_PI;
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
-
       const flute = 1 - 0.2 * Math.pow(Math.abs(sinT), 1.4);
       const x = sinT * baseRadius * 0.44 * scale * flute;
       const z = zCenter + cosT * baseRadius * 1.18 * scale;
@@ -356,25 +312,20 @@ export function createSpikeGeometry(height = 0.12, baseRadius = 0.028, sweepBack
     rings.push(ring);
   }
 
-  const apex = new THREE.Vector3(0, height, -sweepBack);
   return buildLoftedGeometry(rings, {
     closedStart: true,
     closedEnd: true,
-    endApex: apex,
+    endApex: new THREE.Vector3(0, height, -sweepBack),
     sharpFacets: true,
   });
 }
 
-/**
- * Crisp chamfered hexagonal/domed metallic rivet stud.
- */
 export function createRivetGeometry(radius = 0.009) {
   const segs = 6;
   const profile = [
     { y: 0, r: radius },
-    { y: radius * 0.28, r: radius },
-    { y: radius * 0.54, r: radius * 0.72 },
-    { y: radius * 0.68, r: radius * 0.34 },
+    { y: radius * 0.32, r: radius },
+    { y: radius * 0.6, r: radius * 0.6 },
   ];
 
   const rings = profile.map(({ y, r }) => {
@@ -394,33 +345,25 @@ export function createRivetGeometry(radius = 0.009) {
   });
 }
 
-/**
- * Curved CatmullRomCurve3 twisted horn geometry with helical fluting ridges
- * tapering to a razor point, plus a beveled base collar ring.
- */
 export function createTwistedHornGeometry(
   length = 0.44,
   baseRadius = 0.042,
   curvePoints = null,
   twistTurns = 2.5,
 ) {
-  let pts;
-  if (Array.isArray(curvePoints) && curvePoints.length >= 2) {
-    pts = curvePoints.map((p) =>
-      p.isVector3 ? p.clone() : new THREE.Vector3(p[0], p[1], p[2]),
-    );
-  } else {
-    pts = [
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0, length * 0.32, -length * 0.14),
-      new THREE.Vector3(0, length * 0.64, -length * 0.42),
-      new THREE.Vector3(0, length * 0.88, -length * 0.76),
-    ];
-  }
+  const pts =
+    Array.isArray(curvePoints) && curvePoints.length >= 2
+      ? curvePoints.map((p) => (p.isVector3 ? p.clone() : new THREE.Vector3(p[0], p[1], p[2])))
+      : [
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(0, length * 0.32, -length * 0.14),
+          new THREE.Vector3(0, length * 0.64, -length * 0.42),
+          new THREE.Vector3(0, length * 0.88, -length * 0.76),
+        ];
 
   const curve = new THREE.CatmullRomCurve3(pts);
-  const tubularSegs = 36;
-  const radialSegs = 22;
+  const tubularSegs = 20;
+  const radialSegs = 12;
   const { tangents, normals, binormals } = computeParallelFrames(curve, tubularSegs);
 
   const hornRings = [];
@@ -435,23 +378,15 @@ export function createTwistedHornGeometry(
       const theta = (j / radialSegs) * TWO_PI;
       const flute = 1 + 0.15 * (1 - t * 0.45) * Math.sin(theta * 5 + t * twistTurns * TWO_PI);
       const r = Math.max(0.0005, baseRadius * Math.pow(1 - t, 0.72) * flute);
-      const cosT = Math.cos(theta);
-      const sinT = Math.sin(theta);
-
-      const p = center
-        .clone()
-        .addScaledVector(N, cosT * r)
-        .addScaledVector(B, sinT * r);
-      ring.push(p);
+      ring.push(center.clone().addScaledVector(N, Math.cos(theta) * r).addScaledVector(B, Math.sin(theta) * r));
     }
     hornRings.push(ring);
   }
 
-  const tipPoint = curve.getPointAt(1);
   const hornGeom = buildLoftedGeometry(hornRings, {
     closedStart: true,
     closedEnd: true,
-    endApex: tipPoint,
+    endApex: curve.getPointAt(1),
     sharpFacets: false,
   });
 
@@ -461,9 +396,8 @@ export function createTwistedHornGeometry(
   const b0 = binormals[0];
   const collarSteps = [
     { offset: -baseRadius * 0.12, r: baseRadius * 1.15 },
-    { offset: baseRadius * 0.05, r: baseRadius * 1.36 },
-    { offset: baseRadius * 0.32, r: baseRadius * 1.34 },
-    { offset: baseRadius * 0.5, r: baseRadius * 1.14 },
+    { offset: baseRadius * 0.15, r: baseRadius * 1.35 },
+    { offset: baseRadius * 0.46, r: baseRadius * 1.14 },
   ];
 
   const collarRings = collarSteps.map(({ offset, r }) => {
@@ -471,22 +405,12 @@ export function createTwistedHornGeometry(
     const ring = [];
     for (let j = 0; j < radialSegs; j++) {
       const theta = (j / radialSegs) * TWO_PI;
-      ring.push(
-        center
-          .clone()
-          .addScaledVector(n0, Math.cos(theta) * r)
-          .addScaledVector(b0, Math.sin(theta) * r),
-      );
+      ring.push(center.clone().addScaledVector(n0, Math.cos(theta) * r).addScaledVector(b0, Math.sin(theta) * r));
     }
     return ring;
   });
 
-  const collarGeom = buildLoftedGeometry(collarRings, {
-    closedStart: true,
-    closedEnd: true,
-    sharpFacets: true,
-  });
-
+  const collarGeom = buildLoftedGeometry(collarRings, { closedStart: true, closedEnd: true, sharpFacets: true });
   const combined = mergeGeometries([hornGeom, collarGeom]);
   hornGeom.dispose();
   collarGeom.dispose();
@@ -494,8 +418,8 @@ export function createTwistedHornGeometry(
 }
 
 function createFangGeometry(length = 0.042, baseRadius = 0.008, curveBack = 0.011) {
-  const segs = 10;
-  const heightSegs = 5;
+  const segs = 6;
+  const heightSegs = 4;
   const rings = [];
 
   for (let r = 0; r < heightSegs; r++) {
@@ -506,8 +430,7 @@ function createFangGeometry(length = 0.042, baseRadius = 0.008, curveBack = 0.01
     const ring = [];
     for (let s = 0; s < segs; s++) {
       const theta = (s / segs) * TWO_PI;
-      const flute = s % 2 === 0 ? 1.0 : 0.88;
-      ring.push(new THREE.Vector3(Math.cos(theta) * rad * 0.78 * flute, y, zCurve + Math.sin(theta) * rad * 1.08));
+      ring.push(new THREE.Vector3(Math.cos(theta) * rad * 0.78, y, zCurve + Math.sin(theta) * rad * 1.08));
     }
     rings.push(ring);
   }
@@ -529,10 +452,8 @@ function createFrillBladeGeometry(length = 0.24, width = 0.046, thickness = 0.00
 
   const rings = stations.map(({ z, w, t, y }) => [
     new THREE.Vector3(-t, y - w * 0.45, z),
-    new THREE.Vector3(0, y - w * 0.52, z),
     new THREE.Vector3(t, y - w * 0.45, z),
     new THREE.Vector3(t * 0.55, y + w * 0.55, z),
-    new THREE.Vector3(0, y + w * 0.62, z),
     new THREE.Vector3(-t * 0.55, y + w * 0.55, z),
   ]);
 
@@ -547,18 +468,16 @@ function createFrillBladeGeometry(length = 0.24, width = 0.046, thickness = 0.00
 function createCraniumHullGeometry() {
   const stations = [
     { z: -0.145, rx: 0.116, ryTop: 0.106, ryBot: 0.048, yOff: 0.028, brow: 0.015 },
-    { z: -0.09, rx: 0.125, ryTop: 0.116, ryBot: 0.052, yOff: 0.032, brow: 0.026 },
-    { z: -0.035, rx: 0.128, ryTop: 0.118, ryBot: 0.052, yOff: 0.032, brow: 0.036 },
-    { z: 0.02, rx: 0.115, ryTop: 0.104, ryBot: 0.046, yOff: 0.028, brow: 0.046 },
-    { z: 0.075, rx: 0.096, ryTop: 0.088, ryBot: 0.038, yOff: 0.022, brow: 0.038 },
-    { z: 0.14, rx: 0.076, ryTop: 0.072, ryBot: 0.032, yOff: 0.014, brow: 0.02 },
-    { z: 0.22, rx: 0.06, ryTop: 0.058, ryBot: 0.027, yOff: 0.009, brow: 0.014 },
-    { z: 0.29, rx: 0.048, ryTop: 0.048, ryBot: 0.022, yOff: 0.005, brow: 0.016 },
-    { z: 0.35, rx: 0.034, ryTop: 0.034, ryBot: 0.015, yOff: 0.002, brow: 0.008 },
-    { z: 0.382, rx: 0.02, ryTop: 0.022, ryBot: 0.01, yOff: 0.0, brow: 0.003 },
+    { z: -0.075, rx: 0.128, ryTop: 0.118, ryBot: 0.052, yOff: 0.032, brow: 0.03 },
+    { z: 0.01, rx: 0.12, ryTop: 0.108, ryBot: 0.048, yOff: 0.028, brow: 0.045 },
+    { z: 0.085, rx: 0.092, ryTop: 0.086, ryBot: 0.038, yOff: 0.02, brow: 0.034 },
+    { z: 0.165, rx: 0.072, ryTop: 0.068, ryBot: 0.03, yOff: 0.013, brow: 0.018 },
+    { z: 0.245, rx: 0.056, ryTop: 0.055, ryBot: 0.025, yOff: 0.008, brow: 0.014 },
+    { z: 0.315, rx: 0.042, ryTop: 0.042, ryBot: 0.019, yOff: 0.004, brow: 0.012 },
+    { z: 0.372, rx: 0.024, ryTop: 0.025, ryBot: 0.011, yOff: 0.001, brow: 0.004 },
   ];
 
-  const segs = 16;
+  const segs = 14;
   const rings = stations.map(({ z, rx, ryTop, ryBot, yOff, brow }) => {
     const ring = [];
     for (let s = 0; s < segs; s++) {
@@ -576,7 +495,6 @@ function createCraniumHullGeometry() {
       if (sinT > 0.82 && Math.abs(cosT) < 0.32) {
         y += 0.016;
       }
-      // Subtle cheek flare under orbital socket
       if (z > -0.06 && z < 0.08 && sinT < 0.05 && sinT > -0.55 && Math.abs(cosT) > 0.7) {
         x += Math.sign(cosT) * 0.016;
       }
@@ -597,14 +515,13 @@ function createCraniumHullGeometry() {
 function createMandibleGeometry() {
   const stations = [
     { z: -0.018, rx: 0.09, ryTop: 0.018, ryBot: 0.044, yOff: 0.0 },
-    { z: 0.055, rx: 0.082, ryTop: 0.016, ryBot: 0.046, yOff: -0.004 },
-    { z: 0.135, rx: 0.066, ryTop: 0.014, ryBot: 0.04, yOff: -0.006 },
-    { z: 0.215, rx: 0.051, ryTop: 0.012, ryBot: 0.034, yOff: -0.005 },
-    { z: 0.29, rx: 0.037, ryTop: 0.011, ryBot: 0.026, yOff: -0.002 },
-    { z: 0.35, rx: 0.024, ryTop: 0.009, ryBot: 0.018, yOff: 0.0 },
+    { z: 0.06, rx: 0.082, ryTop: 0.016, ryBot: 0.046, yOff: -0.004 },
+    { z: 0.145, rx: 0.064, ryTop: 0.014, ryBot: 0.04, yOff: -0.006 },
+    { z: 0.235, rx: 0.048, ryTop: 0.012, ryBot: 0.032, yOff: -0.004 },
+    { z: 0.32, rx: 0.032, ryTop: 0.01, ryBot: 0.022, yOff: 0.0 },
   ];
 
-  const segs = 12;
+  const segs = 10;
   const rings = stations.map(({ z, rx, ryTop, ryBot, yOff }) => {
     const ring = [];
     for (let s = 0; s < segs; s++) {
@@ -613,9 +530,7 @@ function createMandibleGeometry() {
       const sinT = Math.sin(theta);
       const x = cosT * rx;
       let y = sinT >= 0 ? sinT * ryTop : sinT * ryBot;
-      if (sinT < -0.72) {
-        y -= 0.009;
-      }
+      if (sinT < -0.72) y -= 0.009;
       ring.push(new THREE.Vector3(x, y + yOff, z));
     }
     return ring;
@@ -633,24 +548,22 @@ function createEyeAssembly(materials, side) {
   const eyeGroup = new THREE.Group();
   eyeGroup.name = side > 0 ? 'leftEye' : 'rightEye';
 
-  const bezelGeom = new THREE.TorusGeometry(0.027, 0.0075, 10, 20);
-  const bezel = setShadowFlags(new THREE.Mesh(bezelGeom, materials.hornMetal));
+  const bezel = setShadowFlags(new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0075, 8, 16), materials.hornMetal));
   eyeGroup.add(bezel);
 
-  // Brass inner filigree eye-ring
-  const innerRingGeom = new THREE.TorusGeometry(0.022, 0.0024, 6, 20);
-  const innerRing = setShadowFlags(new THREE.Mesh(innerRingGeom, materials.accentTrim), false, false);
+  const innerRing = setShadowFlags(new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.0024, 6, 16), materials.accentTrim), false, false);
   innerRing.position.z = 0.005;
   eyeGroup.add(innerRing);
 
-  // Armored upper eyelid hood
-  const lidGeom = new THREE.TorusGeometry(0.029, 0.006, 6, 14, Math.PI * 0.92);
-  const lid = setShadowFlags(new THREE.Mesh(lidGeom, materials.primaryArmor));
-  lid.position.set(0, 0.003, 0.004);
-  lid.rotation.z = 0.14;
-  eyeGroup.add(lid);
+  const upperLid = new THREE.Group();
+  upperLid.position.set(0, 0.003, 0.004);
+  const lidMesh = setShadowFlags(new THREE.Mesh(new THREE.TorusGeometry(0.029, 0.006, 6, 12, Math.PI * 0.92), materials.primaryArmor));
+  lidMesh.rotation.z = 0.14;
+  upperLid.add(lidMesh);
+  eyeGroup.add(upperLid);
+  eyeGroup.userData.upperLid = upperLid;
 
-  const irisGeom = new THREE.SphereGeometry(0.021, 18, 14);
+  const irisGeom = new THREE.SphereGeometry(0.021, 14, 10);
   irisGeom.scale(0.85, 1.0, 0.55);
   const iris = setShadowFlags(new THREE.Mesh(irisGeom, materials.eyeIris), false, false);
   iris.position.z = 0.003;
@@ -662,7 +575,7 @@ function createEyeAssembly(materials, side) {
   eyeGroup.add(pupil);
   eyeGroup.userData.pupil = pupil;
 
-  const lensGeom = new THREE.SphereGeometry(0.0245, 18, 14, 0, TWO_PI, 0, Math.PI * 0.55);
+  const lensGeom = new THREE.SphereGeometry(0.0245, 14, 10, 0, TWO_PI, 0, Math.PI * 0.55);
   lensGeom.rotateX(Math.PI * 0.5);
   const lens = setShadowFlags(new THREE.Mesh(lensGeom, materials.eyeLens), false, false);
   lens.position.z = 0.004;
@@ -671,82 +584,138 @@ function createEyeAssembly(materials, side) {
   return eyeGroup;
 }
 
-/**
- * Builds the complete sculpted metallic dragon head, articulated jaw, horns, frills,
- * fangs, eyes, furnace throat grille, head micro-scales, rivets, and breath origin.
- */
 export function createSculptedHeadParts(materials) {
   const headGroup = new THREE.Group();
   headGroup.name = 'dragonHead';
 
-  const craniumMesh = setShadowFlags(new THREE.Mesh(createCraniumHullGeometry(), materials.primaryArmor));
-  headGroup.add(craniumMesh);
+  // Merged primary armor cranium + cheek frill blades -> 1 draw call
+  const armorGeoms = [createCraniumHullGeometry()];
+  const frillBladeGeom = createFrillBladeGeometry(0.23, 0.042, 0.007);
+  const frillAngles = [
+    { rx: 0.3, ry: 0.38, rz: -0.32, y: 0.068, s: 1.08 },
+    { rx: 0.12, ry: 0.48, rz: -0.12, y: 0.035, s: 1.0 },
+    { rx: -0.08, ry: 0.5, rz: 0.08, y: 0.002, s: 0.9 },
+    { rx: -0.26, ry: 0.42, rz: 0.26, y: -0.028, s: 0.78 },
+  ];
+  const tmpMat = new THREE.Matrix4();
+  const tmpEuler = new THREE.Euler();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpPos = new THREE.Vector3();
+  const tmpScale = new THREE.Vector3();
 
-  // Sculpted beveled nasal crest plates + brass rivets along snout bridge
-  const rivetGeom = createRivetGeometry(0.0075);
+  for (const side of [-1, 1]) {
+    for (const f of frillAngles) {
+      const g = frillBladeGeom.clone();
+      tmpPos.set(side * 0.108, f.y, -0.085);
+      tmpEuler.set(f.rx, side * f.ry, side * f.rz);
+      tmpQuat.setFromEuler(tmpEuler);
+      tmpScale.setScalar(f.s);
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      g.applyMatrix4(tmpMat);
+      armorGeoms.push(g);
+    }
+  }
+  frillBladeGeom.dispose();
+  headGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries(armorGeoms), materials.primaryArmor)));
+  armorGeoms.forEach((g) => g.dispose());
+
+  // Merged nasal crest plates + cheek plates -> 1 draw call
+  const plateGeoms = [];
   const plateGeom = createBeveledPlateGeometry(0.048, 0.017, 0.068, 0.005, 0.005, 0.82);
   for (let i = 0; i < 4; i++) {
-    const zPos = 0.072 + i * 0.067;
+    const g = plateGeom.clone();
     const scaleX = 1 - i * 0.14;
-    const plate = setShadowFlags(new THREE.Mesh(plateGeom, materials.scalePlate));
-    plate.position.set(0, 0.089 - i * 0.012, zPos);
-    plate.rotation.x = 0.16;
-    plate.scale.set(scaleX, 1, 1);
-    headGroup.add(plate);
-
-    for (const side of [-1, 1]) {
-      const rivet = setShadowFlags(new THREE.Mesh(rivetGeom, materials.accentTrim));
-      rivet.position.set(side * 0.017 * scaleX, 0.099 - i * 0.012, zPos);
-      headGroup.add(rivet);
-    }
+    tmpPos.set(0, 0.089 - i * 0.012, 0.072 + i * 0.067);
+    tmpEuler.set(0.16, 0, 0);
+    tmpQuat.setFromEuler(tmpEuler);
+    tmpScale.set(scaleX, 1, 1);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    g.applyMatrix4(tmpMat);
+    plateGeoms.push(g);
   }
+  plateGeom.dispose();
 
-  // Nasal horn tip spike + sculpted nostril cowlings
-  const nasalHorn = setShadowFlags(
-    new THREE.Mesh(createSpikeGeometry(0.058, 0.014, 0.028), materials.hornMetal),
-  );
-  nasalHorn.name = 'fallbackSkullHorns';
-  nasalHorn.position.set(0, 0.045, 0.328);
-  nasalHorn.rotation.x = -0.35;
-  headGroup.add(nasalHorn);
-
-  const nostrilCowlingGeom = new THREE.CylinderGeometry(0.007, 0.011, 0.024, 8);
-  const nostrilCoreGeom = new THREE.CylinderGeometry(0.004, 0.004, 0.018, 8);
-  for (const side of [-1, 1]) {
-    const cowl = setShadowFlags(new THREE.Mesh(nostrilCowlingGeom, materials.accentTrim));
-    cowl.position.set(side * 0.024, 0.028, 0.344);
-    cowl.rotation.set(Math.PI * 0.42, 0, -side * 0.32);
-    headGroup.add(cowl);
-
-    const core = setShadowFlags(new THREE.Mesh(nostrilCoreGeom, materials.hornMetal));
-    core.position.set(side * 0.025, 0.029, 0.348);
-    core.rotation.copy(cowl.rotation);
-    headGroup.add(core);
-  }
-
-  // Beveled armored brow ridges & zygomatic cheek armor plates + rivets
-  const browGeom = createBeveledPlateGeometry(0.042, 0.022, 0.118, 0.006, 0.005, 0.78);
   const cheekGeom = createBeveledPlateGeometry(0.022, 0.036, 0.115, 0.005, 0.004, 0.8);
   for (const side of [-1, 1]) {
-    const brow = setShadowFlags(new THREE.Mesh(browGeom, materials.accentTrim));
-    brow.position.set(side * 0.088, 0.074, 0.052);
-    brow.rotation.set(0.18, side * 0.24, -side * 0.32);
-    headGroup.add(brow);
+    const g = cheekGeom.clone();
+    tmpPos.set(side * 0.098, 0.008, 0.02);
+    tmpEuler.set(-0.08, side * 0.28, side * 0.22);
+    tmpQuat.setFromEuler(tmpEuler);
+    tmpScale.set(1, 1, 1);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    g.applyMatrix4(tmpMat);
+    plateGeoms.push(g);
+  }
+  cheekGeom.dispose();
+  headGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries(plateGeoms), materials.scalePlate)));
+  plateGeoms.forEach((g) => g.dispose());
 
-    const cheek = setShadowFlags(new THREE.Mesh(cheekGeom, materials.scalePlate));
-    cheek.position.set(side * 0.098, 0.008, 0.02);
-    cheek.rotation.set(-0.08, side * 0.28, side * 0.22);
-    headGroup.add(cheek);
+  // Articulated brow ridges (left/right pivots for predatory brow furrow!)
+  const browGeom = createBeveledPlateGeometry(0.042, 0.022, 0.118, 0.006, 0.005, 0.78);
+  const leftBrow = new THREE.Group();
+  leftBrow.position.set(0.088, 0.074, 0.052);
+  leftBrow.rotation.set(0.18, 0.24, -0.32);
+  leftBrow.add(setShadowFlags(new THREE.Mesh(browGeom, materials.accentTrim)));
+  headGroup.add(leftBrow);
 
-    for (let r = 0; r < 3; r++) {
-      const rMesh = setShadowFlags(new THREE.Mesh(rivetGeom, materials.accentTrim));
-      rMesh.position.set(side * 0.099, 0.08 - r * 0.004, 0.01 + r * 0.036);
-      rMesh.rotation.z = -side * 0.7;
-      headGroup.add(rMesh);
-    }
+  const rightBrow = new THREE.Group();
+  rightBrow.position.set(-0.088, 0.074, 0.052);
+  rightBrow.rotation.set(0.18, -0.24, 0.32);
+  rightBrow.add(setShadowFlags(new THREE.Mesh(browGeom, materials.accentTrim)));
+  headGroup.add(rightBrow);
+
+  // Articulated nostril cowlings (for nostril exhale flare)
+  const nostrilCowlingGeom = new THREE.CylinderGeometry(0.007, 0.011, 0.024, 8);
+  const nostrilCoreGeom = new THREE.CylinderGeometry(0.004, 0.004, 0.018, 8);
+  const nostrils = [];
+  for (const side of [-1, 1]) {
+    const ng = new THREE.Group();
+    ng.position.set(side * 0.024, 0.028, 0.344);
+    ng.rotation.set(Math.PI * 0.42, 0, -side * 0.32);
+    ng.add(setShadowFlags(new THREE.Mesh(nostrilCowlingGeom, materials.accentTrim)));
+    const core = setShadowFlags(new THREE.Mesh(nostrilCoreGeom, materials.hornMetal));
+    core.position.set(0, 0.002, 0.004);
+    ng.add(core);
+    headGroup.add(ng);
+    nostrils.push(ng);
   }
 
-  // Primary swept twisted horns + secondary brow horns
+  // Merged rivets on snout & frills -> 1 draw call
+  const rivetGeoms = [];
+  const rivetGeom = createRivetGeometry(0.0075);
+  for (let i = 0; i < 4; i++) {
+    const scaleX = 1 - i * 0.14;
+    for (const side of [-1, 1]) {
+      const g = rivetGeom.clone();
+      g.translate(side * 0.017 * scaleX, 0.099 - i * 0.012, 0.072 + i * 0.067);
+      rivetGeoms.push(g);
+    }
+  }
+  for (const side of [-1, 1]) {
+    for (let r = 0; r < 3; r++) {
+      const g = rivetGeom.clone();
+      g.rotateZ(-side * 0.7);
+      g.translate(side * 0.099, 0.08 - r * 0.004, 0.01 + r * 0.036);
+      rivetGeoms.push(g);
+    }
+    for (const f of frillAngles) {
+      const g = rivetGeom.clone();
+      g.rotateZ(-side * Math.PI * 0.5);
+      g.translate(side * 0.114, f.y + 0.004, -0.092);
+      rivetGeoms.push(g);
+    }
+  }
+  rivetGeom.dispose();
+  headGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries(rivetGeoms), materials.accentTrim)));
+  rivetGeoms.forEach((g) => g.dispose());
+
+  // Fallback horns (tagged for Blender GLB swap)
+  const fallbackHornGeoms = [];
+  const nasalG = createSpikeGeometry(0.058, 0.014, 0.028);
+  nasalG.rotateX(-0.35);
+  nasalG.translate(0, 0.045, 0.328);
+  fallbackHornGeoms.push(nasalG);
+
   const primaryHornGeom = createTwistedHornGeometry(
     0.47,
     0.039,
@@ -768,7 +737,6 @@ export function createSculptedHeadParts(materials) {
     ],
     1.5,
   );
-
   for (const side of [-1, 1]) {
     const pHorn = setShadowFlags(new THREE.Mesh(primaryHornGeom, materials.hornMetal));
     pHorn.name = 'fallbackSkullHorns';
@@ -783,35 +751,15 @@ export function createSculptedHeadParts(materials) {
     sHorn.rotation.z = -side * 0.28;
     headGroup.add(sHorn);
   }
+  const nasalMesh = setShadowFlags(new THREE.Mesh(nasalG, materials.hornMetal));
+  nasalMesh.name = 'fallbackSkullHorns';
+  headGroup.add(nasalMesh);
 
-  // Layered fan-like metallic cheek/ear frills (4 stacked sharp blades per side)
-  const frillBladeGeom = createFrillBladeGeometry(0.23, 0.042, 0.007);
-  const frillAngles = [
-    { rx: 0.3, ry: 0.38, rz: -0.32, y: 0.068, s: 1.08 },
-    { rx: 0.12, ry: 0.48, rz: -0.12, y: 0.035, s: 1.0 },
-    { rx: -0.08, ry: 0.5, rz: 0.08, y: 0.002, s: 0.9 },
-    { rx: -0.26, ry: 0.42, rz: 0.26, y: -0.028, s: 0.78 },
-  ];
-  for (const side of [-1, 1]) {
-    for (const f of frillAngles) {
-      const blade = setShadowFlags(new THREE.Mesh(frillBladeGeom, materials.primaryArmor));
-      blade.position.set(side * 0.108, f.y, -0.085);
-      blade.rotation.set(f.rx, side * f.ry, side * f.rz);
-      blade.scale.setScalar(f.s);
-      headGroup.add(blade);
-
-      const frillRivet = setShadowFlags(new THREE.Mesh(rivetGeom, materials.accentTrim));
-      frillRivet.position.set(side * 0.114, f.y + 0.004, -0.092);
-      frillRivet.rotation.z = -side * Math.PI * 0.5;
-      headGroup.add(frillRivet);
-    }
-  }
-
-  // Instanced cheek & temple micro-scales (36 scales across left/right head flanks)
+  // Cheek micro-scales
   const headScaleGeom = createScaleGeometry();
   const headScaleTransforms = [];
   for (const side of [-1, 1]) {
-    for (let r = 0; r < 3; r++) {
+    for (let r = 0; r < 2; r++) {
       for (let c = 0; c < 6; c++) {
         const z = -0.08 + c * 0.044;
         const y = 0.015 + r * 0.022 - c * 0.004;
@@ -823,15 +771,13 @@ export function createSculptedHeadParts(materials) {
       }
     }
   }
-  const headScales = setShadowFlags(
-    new THREE.InstancedMesh(headScaleGeom, materials.scalePlate, headScaleTransforms.length),
-  );
+  const headScales = setShadowFlags(new THREE.InstancedMesh(headScaleGeom, materials.scalePlate, headScaleTransforms.length));
   headScales.name = 'headMicroScales';
   headScaleTransforms.forEach((m, idx) => headScales.setMatrixAt(idx, m));
   headScales.instanceMatrix.needsUpdate = true;
   headGroup.add(headScales);
 
-  // Recessed armored eyes
+  // Eyes
   const leftEye = createEyeAssembly(materials, 1);
   leftEye.position.set(0.087, 0.042, 0.072);
   leftEye.rotation.y = 0.55;
@@ -842,7 +788,7 @@ export function createSculptedHeadParts(materials) {
   rightEye.rotation.y = -0.55;
   headGroup.add(rightEye);
 
-  // Upper jaw metallic fangs (12 teeth)
+  // Fallback upper jaw fangs merged into 1 draw call
   const upperFangGeom = createFangGeometry(0.035, 0.0068, 0.0085);
   const upperToothCoords = [
     { z: 0.345, x: 0.018, s: 1.38 },
@@ -852,44 +798,80 @@ export function createSculptedHeadParts(materials) {
     { z: 0.162, x: 0.058, s: 0.88 },
     { z: 0.115, x: 0.066, s: 0.78 },
   ];
+  const upFangGeoms = [];
   for (const side of [-1, 1]) {
     for (const t of upperToothCoords) {
-      const fang = setShadowFlags(new THREE.Mesh(upperFangGeom, materials.clawMetal));
-      fang.name = 'fallbackUpperFangs';
-      fang.position.set(side * t.x, -0.006, t.z);
-      fang.rotation.x = Math.PI;
-      fang.scale.setScalar(t.s);
-      headGroup.add(fang);
+      const g = upperFangGeom.clone();
+      tmpPos.set(side * t.x, -0.006, t.z);
+      tmpEuler.set(Math.PI, 0, 0);
+      tmpQuat.setFromEuler(tmpEuler);
+      tmpScale.setScalar(t.s);
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      g.applyMatrix4(tmpMat);
+      upFangGeoms.push(g);
     }
   }
+  upperFangGeom.dispose();
+  const upFangMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(upFangGeoms), materials.clawMetal));
+  upFangMesh.name = 'fallbackUpperFangs';
+  headGroup.add(upFangMesh);
+  upFangGeoms.forEach((g) => g.dispose());
 
-  // Articulated lower jaw group pivoted cleanly around rear jaw hinge
+  // Articulated lower jaw group
   const jawGroup = new THREE.Group();
   jawGroup.name = 'dragonJaw';
   jawGroup.position.set(0, -0.035, -0.02);
   headGroup.add(jawGroup);
 
-  const mandibleMesh = setShadowFlags(new THREE.Mesh(createMandibleGeometry(), materials.primaryArmor));
-  jawGroup.add(mandibleMesh);
+  jawGroup.add(setShadowFlags(new THREE.Mesh(createMandibleGeometry(), materials.primaryArmor)));
 
-  // Sculpted beveled chin plate + twin chin spikes
+  // Gular throat pouch (expands during inhale, roar, and flame breath!)
+  const gularGeom = new THREE.SphereGeometry(0.052, 10, 8);
+  gularGeom.scale(1.15, 0.65, 2.2);
+  const gularPouch = setShadowFlags(new THREE.Mesh(gularGeom, materials.underbelly));
+  gularPouch.position.set(0, -0.032, 0.09);
+  jawGroup.add(gularPouch);
+
+  // Chin plate + forked tongue merged into 1 accentTrim draw call on jaw
+  const jawTrimGeoms = [];
   const chinPlateGeom = createBeveledPlateGeometry(0.048, 0.013, 0.092, 0.004, -0.004, 0.75);
-  const chinPlate = setShadowFlags(new THREE.Mesh(chinPlateGeom, materials.accentTrim));
-  chinPlate.position.set(0, -0.03, 0.26);
-  chinPlate.rotation.x = -0.14;
-  jawGroup.add(chinPlate);
-
-  const chinSpikeGeom = createSpikeGeometry(0.055, 0.012, 0.028);
+  chinPlateGeom.rotateX(-0.14);
+  chinPlateGeom.translate(0, -0.03, 0.26);
+  jawTrimGeoms.push(chinPlateGeom);
+  const tongueStem = createBeveledPlateGeometry(0.022, 0.006, 0.18, 0.002, 0.002, 0.75);
+  tongueStem.translate(0, 0.01, 0.15);
+  jawTrimGeoms.push(tongueStem);
+  const forkGeom = new THREE.ConeGeometry(0.0065, 0.058, 5);
+  forkGeom.rotateX(Math.PI * 0.5);
   for (const side of [-1, 1]) {
-    const spike = setShadowFlags(new THREE.Mesh(chinSpikeGeom, materials.hornMetal));
-    spike.name = 'fallbackLowerSpikes';
-    spike.position.set(side * 0.024, -0.032, 0.25);
-    spike.rotation.x = Math.PI - 0.38;
-    spike.rotation.z = side * 0.14;
-    jawGroup.add(spike);
+    const fg = forkGeom.clone();
+    fg.rotateY(side * 0.24);
+    fg.translate(side * 0.01, 0.01, 0.256);
+    jawTrimGeoms.push(fg);
   }
+  forkGeom.dispose();
+  jawGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries(jawTrimGeoms), materials.accentTrim)));
+  jawTrimGeoms.forEach((g) => g.dispose());
 
-  // Lower jaw metallic fangs (12 teeth -> 24 total fangs)
+  // Fallback lower spikes + fangs
+  const chinSpikeGeom = createSpikeGeometry(0.055, 0.012, 0.028);
+  const loSpikeGeoms = [];
+  for (const side of [-1, 1]) {
+    const g = chinSpikeGeom.clone();
+    tmpPos.set(side * 0.024, -0.032, 0.25);
+    tmpEuler.set(Math.PI - 0.38, 0, side * 0.14);
+    tmpQuat.setFromEuler(tmpEuler);
+    tmpScale.set(1, 1, 1);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    g.applyMatrix4(tmpMat);
+    loSpikeGeoms.push(g);
+  }
+  chinSpikeGeom.dispose();
+  const loSpikeMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(loSpikeGeoms), materials.hornMetal));
+  loSpikeMesh.name = 'fallbackLowerSpikes';
+  jawGroup.add(loSpikeMesh);
+  loSpikeGeoms.forEach((g) => g.dispose());
+
   const lowerFangGeom = createFangGeometry(0.031, 0.006, 0.0075);
   const lowerToothCoords = [
     { z: 0.34, x: 0.016, s: 1.28 },
@@ -899,52 +881,39 @@ export function createSculptedHeadParts(materials) {
     { z: 0.158, x: 0.055, s: 0.8 },
     { z: 0.112, x: 0.062, s: 0.72 },
   ];
+  const loFangGeoms = [];
   for (const side of [-1, 1]) {
     for (const t of lowerToothCoords) {
-      const fang = setShadowFlags(new THREE.Mesh(lowerFangGeom, materials.clawMetal));
-      fang.name = 'fallbackLowerSpikes';
-      fang.position.set(side * t.x, 0.008, t.z);
-      fang.scale.setScalar(t.s);
-      jawGroup.add(fang);
+      const g = lowerFangGeom.clone();
+      g.scale(t.s, t.s, t.s);
+      g.translate(side * t.x, 0.008, t.z);
+      loFangGeoms.push(g);
     }
   }
+  lowerFangGeom.dispose();
+  const loFangMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(loFangGeoms), materials.clawMetal));
+  loFangMesh.name = 'fallbackLowerSpikes';
+  jawGroup.add(loFangMesh);
+  loFangGeoms.forEach((g) => g.dispose());
 
-  // Sculpted beveled forked metallic tongue
-  const tongueGroup = new THREE.Group();
-  const tongueStem = setShadowFlags(
-    new THREE.Mesh(createBeveledPlateGeometry(0.022, 0.006, 0.18, 0.002, 0.002, 0.75), materials.accentTrim),
-  );
-  tongueStem.position.set(0, 0.01, 0.15);
-  tongueGroup.add(tongueStem);
-
-  const forkGeom = new THREE.ConeGeometry(0.0065, 0.058, 6);
-  forkGeom.rotateX(Math.PI * 0.5);
-  for (const side of [-1, 1]) {
-    const fork = setShadowFlags(new THREE.Mesh(forkGeom, materials.accentTrim));
-    fork.position.set(side * 0.01, 0.01, 0.256);
-    fork.rotation.y = side * 0.24;
-    tongueGroup.add(fork);
-  }
-  jawGroup.add(tongueGroup);
-
-  // Glowing inner furnace throat mesh + metallic furnace grille slats
-  const throatGlowGeom = new THREE.SphereGeometry(0.052, 14, 12);
+  // Glowing inner furnace throat mesh + slats
+  const throatGlowGeom = new THREE.SphereGeometry(0.052, 12, 10);
   throatGlowGeom.scale(0.95, 0.72, 1.45);
-  const throatGlowMesh = setShadowFlags(
-    new THREE.Mesh(throatGlowGeom, materials.forgeGlow),
-    false,
-    false,
-  );
+  const throatGlowMesh = setShadowFlags(new THREE.Mesh(throatGlowGeom, materials.forgeGlow), false, false);
   throatGlowMesh.position.set(0, -0.008, 0.04);
   headGroup.add(throatGlowMesh);
 
+  const slatGeoms = [];
   const slatGeom = createBeveledPlateGeometry(0.072, 0.004, 0.01, 0.001, 0.002, 1.0);
   for (let s = 0; s < 3; s++) {
-    const slat = setShadowFlags(new THREE.Mesh(slatGeom, materials.hornMetal));
-    slat.position.set(0, -0.018 + s * 0.013, 0.095);
-    slat.rotation.x = 0.28;
-    headGroup.add(slat);
+    const g = slatGeom.clone();
+    g.rotateX(0.28);
+    g.translate(0, -0.018 + s * 0.013, 0.095);
+    slatGeoms.push(g);
   }
+  slatGeom.dispose();
+  headGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries(slatGeoms), materials.hornMetal)));
+  slatGeoms.forEach((g) => g.dispose());
 
   const breathOrigin = new THREE.Object3D();
   breathOrigin.name = 'breathOrigin';
@@ -956,6 +925,11 @@ export function createSculptedHeadParts(materials) {
     jawGroup,
     leftEye,
     rightEye,
+    leftBrow,
+    rightBrow,
+    leftNostril: nostrils[0],
+    rightNostril: nostrils[1],
+    gularPouch,
     throatGlowMesh,
     breathOrigin,
   };
@@ -979,119 +953,167 @@ function sampleTorsoCrossSection(z, theta) {
     const keelStrength = Math.sin(clamp((t - 0.4) / 0.55, 0, 1) * Math.PI);
     y -= 0.036 * keelStrength * (-sinT - 0.65) * 2.5;
   }
-  if (sinT > 0.82) {
-    y += 0.016;
-  }
-
+  if (sinT > 0.82) y += 0.016;
   return new THREE.Vector3(x, y, z);
 }
 
+function buildTorsoLoftSlice(zStart, zEnd, zSteps, radialSegs, originZ) {
+  const rings = [];
+  for (let i = 0; i < zSteps; i++) {
+    const t = i / (zSteps - 1);
+    const z = zStart + t * (zEnd - zStart);
+    const ring = [];
+    for (let s = 0; s < radialSegs; s++) {
+      const pt = sampleTorsoCrossSection(z, (s / radialSegs) * TWO_PI);
+      pt.z -= originZ;
+      ring.push(pt);
+    }
+    rings.push(ring);
+  }
+  return buildLoftedGeometry(rings, { closedStart: true, closedEnd: true, sharpFacets: false });
+}
+
 /**
- * Builds sculpted armored dragon torso, beveled breastplates, shoulder pauldrons,
- * spine blades, ventral belly scutes, glowing heat vents, and 260+ instanced 3D lancet scales.
+ * Builds a 3-segment articulated torso hierarchy (Pelvis -> Mid-Thorax -> Chest)
+ * with merged static armor/trim/vents and instanced 3D lancet scales for low draw calls.
  */
 export function createTorsoGeometryParts(materials) {
   const torsoGroup = new THREE.Group();
   torsoGroup.name = 'dragonTorso';
 
-  const zSteps = 24;
-  const radialSegs = 28;
-  const rings = [];
-  for (let i = 0; i < zSteps; i++) {
-    const t = i / (zSteps - 1);
-    const z = -0.48 + t * 0.94;
-    const ring = [];
-    for (let s = 0; s < radialSegs; s++) {
-      const theta = (s / radialSegs) * TWO_PI;
-      ring.push(sampleTorsoCrossSection(z, theta));
-    }
-    rings.push(ring);
-  }
-  const hullGeom = buildLoftedGeometry(rings, {
-    closedStart: true,
-    closedEnd: true,
-    sharpFacets: false,
-  });
-  torsoGroup.add(setShadowFlags(new THREE.Mesh(hullGeom, materials.primaryArmor)));
+  const pelvisGroup = new THREE.Group();
+  pelvisGroup.name = 'pelvisSegment';
+  pelvisGroup.position.set(0, 0, -0.26);
+  torsoGroup.add(pelvisGroup);
 
-  // Sculpted beveled overlapping chest breastplates + filigree trim & rivets
+  const midThoraxGroup = new THREE.Group();
+  midThoraxGroup.name = 'midThoraxSegment';
+  midThoraxGroup.position.set(0, 0, 0.22); // world z = -0.04
+  pelvisGroup.add(midThoraxGroup);
+
+  const chestGroup = new THREE.Group();
+  chestGroup.name = 'chestSegment';
+  chestGroup.position.set(0, 0, 0.24); // world z = +0.20
+  midThoraxGroup.add(chestGroup);
+
+  // 3-segment sculpted armor hulls
+  pelvisGroup.add(setShadowFlags(new THREE.Mesh(buildTorsoLoftSlice(-0.48, -0.14, 7, 18, -0.26), materials.primaryArmor)));
+  midThoraxGroup.add(setShadowFlags(new THREE.Mesh(buildTorsoLoftSlice(-0.2, 0.14, 7, 18, -0.04), materials.primaryArmor)));
+
+  // Chest hull + merged breastplates (mounted on chestGroup, local z = world z - 0.20)
+  const chestArmorGeoms = [buildTorsoLoftSlice(0.06, 0.46, 9, 20, 0.2)];
   const breastPlateGeom = createBeveledPlateGeometry(0.24, 0.044, 0.145, 0.009, 0.012, 0.84);
   const trimBandGeom = createBeveledPlateGeometry(0.252, 0.013, 0.024, 0.004, 0.012, 0.86);
   const rivetGeom = createRivetGeometry(0.0085);
+  const chestTrimGeoms = [];
+
+  const tmpMat = new THREE.Matrix4();
+  const tmpEuler = new THREE.Euler();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpPos = new THREE.Vector3();
+  const tmpScale = new THREE.Vector3();
 
   for (let i = 0; i < 4; i++) {
     const scale = 1 - i * 0.12;
-    const plate = setShadowFlags(new THREE.Mesh(breastPlateGeom, materials.primaryArmor));
-    plate.position.set(0, -0.145 + i * 0.036, 0.16 + i * 0.072);
-    plate.rotation.x = -0.48 - i * 0.08;
-    plate.scale.set(scale, 1, 1);
-    torsoGroup.add(plate);
+    const rx = -0.48 - i * 0.08;
+    const pg = breastPlateGeom.clone();
+    tmpPos.set(0, -0.145 + i * 0.036, 0.16 + i * 0.072 - 0.2);
+    tmpEuler.set(rx, 0, 0);
+    tmpQuat.setFromEuler(tmpEuler);
+    tmpScale.set(scale, 1, 1);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    pg.applyMatrix4(tmpMat);
+    chestArmorGeoms.push(pg);
 
-    const trim = setShadowFlags(new THREE.Mesh(trimBandGeom, materials.accentTrim));
-    trim.position.set(0, -0.165 + i * 0.036, 0.12 + i * 0.072);
-    trim.rotation.x = plate.rotation.x;
-    trim.scale.set(scale, 1, 1);
-    torsoGroup.add(trim);
+    const tg = trimBandGeom.clone();
+    tmpPos.set(0, -0.165 + i * 0.036, 0.12 + i * 0.072 - 0.2);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    tg.applyMatrix4(tmpMat);
+    chestTrimGeoms.push(tg);
 
     for (const side of [-1, 1]) {
-      const rMesh = setShadowFlags(new THREE.Mesh(rivetGeom, materials.accentTrim));
-      rMesh.position.set(side * 0.095 * scale, -0.145 + i * 0.036, 0.18 + i * 0.072);
-      torsoGroup.add(rMesh);
+      const rg = rivetGeom.clone();
+      rg.translate(side * 0.095 * scale, -0.145 + i * 0.036, 0.18 + i * 0.072 - 0.2);
+      chestTrimGeoms.push(rg);
     }
   }
+  breastPlateGeom.dispose();
+  trimBandGeom.dispose();
+  rivetGeom.dispose();
 
-  // Engraved multi-tier shoulder pauldrons with brass trim bands & wing-root cowlings
-  const pauldronGeom = new THREE.SphereGeometry(0.142, 16, 12, 0, Math.PI, 0, Math.PI * 0.65);
+  for (const side of [-1, 1]) {
+    const cowlG = createBeveledPlateGeometry(0.09, 0.026, 0.14, 0.006, 0.008, 0.8);
+    tmpPos.set(side * 0.135, 0.26, 0.11 - 0.2);
+    tmpEuler.set(0.2, side * 0.18, -side * 0.48);
+    tmpQuat.setFromEuler(tmpEuler);
+    tmpScale.set(1, 1, 1);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    cowlG.applyMatrix4(tmpMat);
+    chestTrimGeoms.push(cowlG);
+  }
+
+  chestGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries(chestArmorGeoms), materials.primaryArmor)));
+  chestArmorGeoms.forEach((g) => g.dispose());
+  chestGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries(chestTrimGeoms), materials.accentTrim)));
+  chestTrimGeoms.forEach((g) => g.dispose());
+
+  // Fallback shoulder pauldrons (tagged on torsoGroup / chestGroup for Blender swap)
+  const pauldronGeom = new THREE.SphereGeometry(0.142, 12, 10, 0, Math.PI, 0, Math.PI * 0.65);
   pauldronGeom.scale(0.85, 0.92, 1.25);
-  const pauldronTrimGeom = new THREE.TorusGeometry(0.12, 0.011, 8, 20, Math.PI * 0.85);
+  const pauldronTrimGeom = new THREE.TorusGeometry(0.12, 0.011, 6, 16, Math.PI * 0.85);
   const pauldronSpikeGeom = createSpikeGeometry(0.088, 0.02, 0.042);
 
   for (const side of [-1, 1]) {
     const pauldronGroup = new THREE.Group();
     pauldronGroup.name = 'fallbackShoulderPauldron';
-    pauldronGroup.position.set(side * 0.21, 0.055, 0.26);
+    pauldronGroup.position.set(side * 0.21, 0.055, 0.06); // relative to chestGroup (world z = 0.26)
     pauldronGroup.rotation.set(0.18, side * 0.18, -side * 0.55);
-
     pauldronGroup.add(setShadowFlags(new THREE.Mesh(pauldronGeom, materials.primaryArmor)));
-
     const pTrim = setShadowFlags(new THREE.Mesh(pauldronTrimGeom, materials.accentTrim));
     pTrim.rotation.x = Math.PI * 0.5;
     pTrim.position.y = 0.015;
     pauldronGroup.add(pTrim);
-
     const pSpike = setShadowFlags(new THREE.Mesh(pauldronSpikeGeom, materials.hornMetal));
     pSpike.position.set(side * 0.025, 0.105, -0.02);
     pSpike.rotation.z = -side * 0.28;
     pauldronGroup.add(pSpike);
-
-    torsoGroup.add(pauldronGroup);
-
-    // Wing-root sculpted cowling plate
-    const cowlPlate = setShadowFlags(
-      new THREE.Mesh(createBeveledPlateGeometry(0.09, 0.026, 0.14, 0.006, 0.008, 0.8), materials.accentTrim),
-    );
-    cowlPlate.position.set(side * 0.135, 0.26, 0.11);
-    cowlPlate.rotation.set(0.2, side * 0.18, -side * 0.48);
-    torsoGroup.add(cowlPlate);
+    chestGroup.add(pauldronGroup);
   }
 
-  // Dorsal row of sharp swept spine blades
+  // Dorsal spine blades (1 InstancedMesh of 9 blades; cleanly swapped by Blender GLB)
   const dorsalBladeGeom = createSpikeGeometry(0.135, 0.028, 0.065);
   const dorsalCount = 9;
+  const spineEntries = [];
+  const spineInst = setShadowFlags(new THREE.InstancedMesh(dorsalBladeGeom, materials.hornMetal, dorsalCount));
+  spineInst.name = 'fallbackSpineBlade';
+  const spM = new THREE.Matrix4();
+  const spS = new THREE.Vector3();
+  const spQ = new THREE.Quaternion();
+  const spP = new THREE.Vector3();
   for (let i = 0; i < dorsalCount; i++) {
     const t = i / (dorsalCount - 1);
     const z = 0.37 - t * 0.8;
     const topPt = sampleTorsoCrossSection(z, Math.PI * 0.5);
-    const blade = setShadowFlags(new THREE.Mesh(dorsalBladeGeom, materials.hornMetal));
-    blade.name = 'fallbackSpineBlade';
-    blade.position.set(0, topPt.y - 0.01, z);
     const s = 0.74 + 0.46 * Math.sin(t * Math.PI * 0.85 + 0.2);
-    blade.scale.set(s, s, s);
-    torsoGroup.add(blade);
+    const parent = z >= 0.08 ? chestGroup : z >= -0.15 ? midThoraxGroup : pelvisGroup;
+    const localZ = z >= 0.08 ? z - 0.2 : z >= -0.15 ? z + 0.04 : z + 0.26;
+    const anchor = new THREE.Object3D();
+    anchor.position.set(0, topPt.y - 0.01, localZ);
+    anchor.scale.set(s, s, s);
+    parent.add(anchor);
+    spP.copy(anchor.position);
+    spS.set(s, s, s);
+    spM.compose(spP, spQ, spS);
+    spineInst.setMatrixAt(i, spM);
+    spineEntries.push({ anchor, index: i });
   }
+  spineInst.instanceMatrix.needsUpdate = true;
+  spineInst.userData.spineEntries = spineEntries;
+  torsoGroup.add(spineInst);
 
-  // Segmented oxidized-iron ventral belly scutes
-  const scuteGeom = new THREE.CylinderGeometry(0.145, 0.155, 0.085, 16, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
+  // Merged ventral belly scutes on midThorax
+  const scuteGeoms = [];
+  const scuteGeom = new THREE.CylinderGeometry(0.145, 0.155, 0.085, 12, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
   scuteGeom.rotateZ(Math.PI * 0.5);
   scuteGeom.rotateY(Math.PI * 0.5);
   for (let i = 0; i < 9; i++) {
@@ -1099,31 +1121,45 @@ export function createTorsoGeometryParts(materials) {
     const z = -0.38 + t * 0.68;
     const botPt = sampleTorsoCrossSection(z, -Math.PI * 0.5);
     const widthScale = 0.68 + 0.36 * Math.sin(t * Math.PI);
-    const scute = setShadowFlags(new THREE.Mesh(scuteGeom, materials.underbelly));
-    scute.position.set(0, botPt.y + 0.085, z);
-    scute.scale.set(widthScale, 0.68, 1.0);
-    scute.rotation.x = 0.12;
-    torsoGroup.add(scute);
+    const sg = scuteGeom.clone();
+    tmpPos.set(0, botPt.y + 0.085, z + 0.04);
+    tmpEuler.set(0.12, 0, 0);
+    tmpQuat.setFromEuler(tmpEuler);
+    tmpScale.set(widthScale, 0.68, 1.0);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    sg.applyMatrix4(tmpMat);
+    scuteGeoms.push(sg);
   }
+  scuteGeom.dispose();
+  midThoraxGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries(scuteGeoms), materials.underbelly)));
+  scuteGeoms.forEach((g) => g.dispose());
 
-  // Glowing recessed chest/rib heat-vent strips with metallic louver bars
+  // Merged glowing chest heat-vent strips on chestGroup
+  const ventGeoms = [];
   const ventGeom = createBeveledPlateGeometry(0.012, 0.015, 0.075, 0.002, 0, 0.9);
   for (const side of [-1, 1]) {
     for (let v = 0; v < 4; v++) {
       const z = 0.04 + v * 0.085;
       const surfacePt = sampleTorsoCrossSection(z, side > 0 ? -0.32 : Math.PI + 0.32);
-      const vent = setShadowFlags(new THREE.Mesh(ventGeom, materials.forgeGlow), false, false);
-      vent.position.set(surfacePt.x * 0.98, surfacePt.y - 0.01, z);
-      vent.rotation.set(-0.2, side * 0.25, -side * 0.42);
-      torsoGroup.add(vent);
+      const vg = ventGeom.clone();
+      tmpPos.set(surfacePt.x * 0.98, surfacePt.y - 0.01, z - 0.2);
+      tmpEuler.set(-0.2, side * 0.25, -side * 0.42);
+      tmpQuat.setFromEuler(tmpEuler);
+      tmpScale.set(1, 1, 1);
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      vg.applyMatrix4(tmpMat);
+      ventGeoms.push(vg);
     }
   }
+  ventGeom.dispose();
+  chestGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries(ventGeoms), materials.forgeGlow), false, false));
+  ventGeoms.forEach((g) => g.dispose());
 
-  // InstancedMesh of 260+ overlapping 3D metallic flank & dorsal scales hugging torso curvature
+  // Instanced 3D flank & dorsal scales across chest, midThorax, and pelvis
   const scaleGeom = createScaleGeometry();
-  const scaleTransforms = [];
-  const zRows = 16;
-  const angularCols = 18;
+  const buckets = { chest: [], mid: [], pelvis: [] };
+  const zRows = 14;
+  const angularCols = 14;
 
   for (let r = 0; r < zRows; r++) {
     const t = r / (zRows - 1);
@@ -1133,7 +1169,7 @@ export function createTorsoGeometryParts(materials) {
     for (let c = 0; c < angularCols; c++) {
       const u = (c + stagger * 0.85) / (angularCols - 1);
       const theta = -0.22 * Math.PI + u * 1.44 * Math.PI;
-      if (Math.abs(theta - Math.PI * 0.5) < 0.11) continue;
+      if (Math.abs(theta - Math.PI * 0.5) < 0.13) continue;
 
       const pt = sampleTorsoCrossSection(z, theta);
       const ptNext = sampleTorsoCrossSection(z - 0.02, theta);
@@ -1146,36 +1182,42 @@ export function createTorsoGeometryParts(materials) {
 
       const basisX = new THREE.Vector3().crossVectors(outward, tangentZ).normalize();
       const mat = new THREE.Matrix4().makeBasis(basisX, outward, tangentZ);
-      const tilt = new THREE.Matrix4().makeRotationX(-0.2);
-      mat.multiply(tilt);
+      mat.multiply(new THREE.Matrix4().makeRotationX(-0.2));
 
-      const sScale = 1.2 + (1 - Math.abs(t - 0.5)) * 0.42;
+      const sScale = 1.22 + (1 - Math.abs(t - 0.5)) * 0.42;
       mat.scale(new THREE.Vector3(sScale, sScale, sScale * 1.2));
-      mat.setPosition(pt.clone().addScaledVector(outward, 0.005));
 
-      scaleTransforms.push({ mat, shade: 0.85 + ((r * 7 + c * 13) % 11) * 0.015 });
+      const targetBucket = z >= 0.08 ? 'chest' : z >= -0.15 ? 'mid' : 'pelvis';
+      const zOff = z >= 0.08 ? -0.2 : z >= -0.15 ? 0.04 : 0.26;
+      const pos = pt.clone().addScaledVector(outward, 0.005);
+      pos.z += zOff;
+      mat.setPosition(pos);
+
+      buckets[targetBucket].push({ mat, shade: 0.85 + ((r * 7 + c * 13) % 11) * 0.015 });
     }
   }
 
-  const scaleInstances = new THREE.InstancedMesh(
-    scaleGeom,
-    materials.scalePlate,
-    scaleTransforms.length,
-  );
-  scaleInstances.name = 'torsoScales';
-  setShadowFlags(scaleInstances, true, true);
-
   const colorTmp = new THREE.Color();
-  for (let i = 0; i < scaleTransforms.length; i++) {
-    scaleInstances.setMatrixAt(i, scaleTransforms[i].mat);
-    const s = scaleTransforms[i].shade;
-    colorTmp.setRGB(s, s, s * 1.03);
-    scaleInstances.setColorAt(i, colorTmp);
-  }
-  scaleInstances.instanceMatrix.needsUpdate = true;
-  if (scaleInstances.instanceColor) scaleInstances.instanceColor.needsUpdate = true;
-  torsoGroup.add(scaleInstances);
+  const mountInst = (parent, items, name) => {
+    if (!items.length) return;
+    const inst = setShadowFlags(new THREE.InstancedMesh(scaleGeom, materials.scalePlate, items.length));
+    inst.name = name;
+    for (let i = 0; i < items.length; i++) {
+      inst.setMatrixAt(i, items[i].mat);
+      const s = items[i].shade;
+      colorTmp.setRGB(s, s, s * 1.03);
+      inst.setColorAt(i, colorTmp);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    parent.add(inst);
+  };
 
+  mountInst(chestGroup, buckets.chest, 'chestScales');
+  mountInst(midThoraxGroup, buckets.mid, 'midThoraxScales');
+  mountInst(pelvisGroup, buckets.pelvis, 'pelvisScales');
+
+  torsoGroup.userData.segments = { pelvisGroup, midThoraxGroup, chestGroup };
   return torsoGroup;
 }
 
@@ -1189,11 +1231,7 @@ function sampleChainAt(points, t, out) {
   return out.lerpVectors(points[idx], points[idx + 1], localT);
 }
 
-/**
- * High-density live-deforming double-sided metallic foil wing membrane BufferGeometry
- * spanning 4 panels with 14 segments per panel for crisp curved metallic shading.
- */
-export function createWingMembraneGeometry(segmentsPerPanel = 14) {
+export function createWingMembraneGeometry(segmentsPerPanel = 10) {
   const segs = Math.max(2, Math.floor(segmentsPerPanel));
   const panelCount = 4;
   const cols = segs + 1;
@@ -1245,7 +1283,6 @@ export function createWingMembraneGeometry(segmentsPerPanel = 14) {
     [new THREE.Vector3(0.55, 0.14, 0.1), new THREE.Vector3(1.16, 0.28, 0.3), new THREE.Vector3(1.68, 0.24, 0.22)],
   ];
   updateWingMembraneGeometry(geometry, defaultChains);
-
   return geometry;
 }
 
@@ -1254,7 +1291,7 @@ export function updateWingMembraneGeometry(geometry, localAnchorChains) {
     return geometry;
   }
 
-  const segs = geometry.userData.segmentsPerPanel || 14;
+  const segs = geometry.userData.segmentsPerPanel || 10;
   const cols = segs + 1;
   const rows = segs + 1;
   const vertsPerPanel = cols * rows;
@@ -1292,11 +1329,8 @@ export function updateWingMembraneGeometry(geometry, localAnchorChains) {
           _scratchSpan.subVectors(_scratchB, _scratchA);
           _scratchChord.subVectors(_scratchTrail, _scratchLead);
           _scratchNorm.crossVectors(_scratchSpan, _scratchChord);
-          if (_scratchNorm.lengthSq() > 1e-8) {
-            _scratchNorm.normalize();
-          } else {
-            _scratchNorm.copy(_scratchFallback);
-          }
+          if (_scratchNorm.lengthSq() > 1e-8) _scratchNorm.normalize();
+          else _scratchNorm.copy(_scratchFallback);
           const ribFold = arch * (0.011 * Math.sin(v * Math.PI * 3.5) + 0.008 * Math.sin(v * Math.PI));
           _scratchP.addScaledVector(_scratchNorm, ribFold);
         }
@@ -1316,9 +1350,8 @@ export function updateWingMembraneGeometry(geometry, localAnchorChains) {
 }
 
 /**
- * Builds an armored dragon talon foot resting cleanly at local y = 0:
- * sculpted ankle collar, beveled metacarpal shield plate, 2-segment articulated phalanges,
- * 3 forward splayed curved talons + 1 rear dewclaw, and brass knuckle pins.
+ * Builds an armored dragon talon foot resting cleanly at local y = 0 with
+ * articulated toe groups (`userData.toes`) that splay on plant and curl during swing/flight.
  */
 export function createTalonFootParts(materials, side = 1) {
   const footGroup = new THREE.Group();
@@ -1326,27 +1359,16 @@ export function createTalonFootParts(materials, side = 1) {
 
   const collarGeom = createArmoredLimbShellGeometry(0.052, 0.068, 0.056, 0.006, 'z', 1);
   collarGeom.rotateX(-Math.PI * 0.5);
-  const collar = setShadowFlags(new THREE.Mesh(collarGeom, materials.primaryArmor));
-  collar.position.set(0, 0.052, -0.01);
-  footGroup.add(collar);
-
-  const ankleRing = setShadowFlags(
-    new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.008, 8, 16), materials.accentTrim),
-  );
-  ankleRing.rotation.x = Math.PI * 0.5;
-  ankleRing.position.set(0, 0.065, -0.01);
-  footGroup.add(ankleRing);
-
+  collarGeom.translate(0, 0.052, -0.01);
   const shieldGeom = createBeveledPlateGeometry(0.112, 0.036, 0.115, 0.008, 0.008, 0.78);
-  const shield = setShadowFlags(new THREE.Mesh(shieldGeom, materials.primaryArmor));
-  shield.position.set(0, 0.042, 0.025);
-  shield.rotation.x = 0.24;
-  footGroup.add(shield);
-
-  const padGeom = new THREE.CylinderGeometry(0.052, 0.06, 0.026, 12);
-  const pad = setShadowFlags(new THREE.Mesh(padGeom, materials.underbelly));
-  pad.position.set(0, 0.014, 0.005);
-  footGroup.add(pad);
+  shieldGeom.rotateX(0.24);
+  shieldGeom.translate(0, 0.042, 0.025);
+  const padGeom = new THREE.CylinderGeometry(0.052, 0.06, 0.026, 8);
+  padGeom.translate(0, 0.014, 0.005);
+  footGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries([collarGeom, shieldGeom, padGeom]), materials.primaryArmor)));
+  collarGeom.dispose();
+  shieldGeom.dispose();
+  padGeom.dispose();
 
   const phalanxProxGeom = createArmoredLimbShellGeometry(0.044, 0.019, 0.015, 0.004, 'z', 1);
   const phalanxDistGeom = createArmoredLimbShellGeometry(0.034, 0.015, 0.012, 0.003, 'z', 1);
@@ -1363,71 +1385,103 @@ export function createTalonFootParts(materials, side = 1) {
     0.4,
   );
 
+  const toesGroup = new THREE.Group();
+  toesGroup.name = 'articulatedToes';
+  const toeProxGeoms = [];
+  const toeDistGeoms = [];
+  const toeClawGeoms = [];
+  const toePinGeoms = [];
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const p = new THREE.Vector3();
+  const s = new THREE.Vector3();
+
   const toeAngles = [-0.42, 0, 0.42];
   for (let i = 0; i < toeAngles.length; i++) {
     const yaw = toeAngles[i] * side;
     const lenScale = i === 1 ? 1.15 : 0.96;
+    p.set(Math.sin(yaw) * 0.038, 0.024, 0.042);
+    e.set(0, yaw, 0);
+    q.setFromEuler(e);
 
-    const toeGroup = new THREE.Group();
-    toeGroup.position.set(Math.sin(yaw) * 0.038, 0.024, 0.042);
-    toeGroup.rotation.y = yaw;
+    const gProx = phalanxProxGeom.clone();
+    s.set(1, 1, lenScale);
+    m.compose(p, q, s);
+    gProx.applyMatrix4(m);
+    toeProxGeoms.push(gProx);
 
-    const prox = setShadowFlags(new THREE.Mesh(phalanxProxGeom, materials.scalePlate));
-    prox.scale.z = lenScale;
-    toeGroup.add(prox);
+    const distOffset = new THREE.Vector3(0, -0.002, 0.042 * lenScale).applyQuaternion(q).add(p);
+    const gDist = phalanxDistGeom.clone();
+    m.compose(distOffset, q, s);
+    gDist.applyMatrix4(m);
+    toeDistGeoms.push(gDist);
 
-    const midPin = setShadowFlags(new THREE.Mesh(knucklePinGeom, materials.accentTrim));
-    midPin.position.set(0, 0.014, 0.042 * lenScale);
-    toeGroup.add(midPin);
+    const clawOffset = new THREE.Vector3(0, -0.002, 0.075 * lenScale).applyQuaternion(q).add(p);
+    const gClaw = clawGeom.clone();
+    s.setScalar(lenScale * 0.92);
+    m.compose(clawOffset, q, s);
+    gClaw.applyMatrix4(m);
+    toeClawGeoms.push(gClaw);
 
-    const dist = setShadowFlags(new THREE.Mesh(phalanxDistGeom, materials.primaryArmor));
-    dist.position.set(0, -0.002, 0.042 * lenScale);
-    dist.scale.z = lenScale;
-    toeGroup.add(dist);
-
-    const endPin = setShadowFlags(new THREE.Mesh(knucklePinGeom, materials.accentTrim));
-    endPin.position.set(0, 0.012, 0.074 * lenScale);
-    toeGroup.add(endPin);
-
-    const claw = setShadowFlags(new THREE.Mesh(clawGeom, materials.clawMetal));
-    claw.position.set(0, -0.002, 0.075 * lenScale);
-    claw.scale.setScalar(lenScale * 0.92);
-    toeGroup.add(claw);
-
-    footGroup.add(toeGroup);
+    const pinOffset = new THREE.Vector3(0, 0.012, 0.042 * lenScale).applyQuaternion(q).add(p);
+    const gPin = knucklePinGeom.clone();
+    s.set(1, 1, 1);
+    m.compose(pinOffset, q, s);
+    gPin.applyMatrix4(m);
+    toePinGeoms.push(gPin);
   }
 
-  const dewGroup = new THREE.Group();
-  dewGroup.position.set(-side * 0.016, 0.028, -0.042);
-  dewGroup.rotation.y = Math.PI - side * 0.18;
+  // Rear dewclaw merged cleanly into foot base
+  p.set(-side * 0.016, 0.028, -0.042);
+  e.set(0, Math.PI - side * 0.18, 0);
+  q.setFromEuler(e);
+  const gDewSeg = phalanxProxGeom.clone();
+  s.set(0.85, 0.85, 0.72);
+  m.compose(p, q, s);
+  gDewSeg.applyMatrix4(m);
+  toeProxGeoms.push(gDewSeg);
 
-  const dewSeg = setShadowFlags(new THREE.Mesh(phalanxProxGeom, materials.scalePlate));
-  dewSeg.scale.set(0.85, 0.85, 0.72);
-  dewGroup.add(dewSeg);
+  const dewClawOffset = new THREE.Vector3(0, 0, 0.036).applyQuaternion(q).add(p);
+  const gDewClaw = clawGeom.clone();
+  s.setScalar(0.76);
+  m.compose(dewClawOffset, q, s);
+  gDewClaw.applyMatrix4(m);
+  toeClawGeoms.push(gDewClaw);
 
-  const dewClaw = setShadowFlags(new THREE.Mesh(clawGeom, materials.clawMetal));
-  dewClaw.position.set(0, 0, 0.036);
-  dewClaw.scale.setScalar(0.76);
-  dewGroup.add(dewClaw);
+  phalanxProxGeom.dispose();
+  phalanxDistGeom.dispose();
+  knucklePinGeom.dispose();
+  clawGeom.dispose();
 
-  footGroup.add(dewGroup);
+  const proxMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(toeProxGeoms), materials.scalePlate));
+  const distMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(toeDistGeoms), materials.primaryArmor));
+  const clawMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(toeClawGeoms), materials.clawMetal));
+  const pinMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(toePinGeoms), materials.accentTrim));
+  toeProxGeoms.forEach((g) => g.dispose());
+  toeDistGeoms.forEach((g) => g.dispose());
+  toeClawGeoms.forEach((g) => g.dispose());
+  toePinGeoms.forEach((g) => g.dispose());
 
+  toesGroup.add(proxMesh, distMesh, clawMesh, pinMesh);
+  footGroup.add(toesGroup);
+  footGroup.userData.toes = [toesGroup];
+  footGroup.userData.toesGroup = toesGroup;
   return footGroup;
 }
 
-/**
- * Builds a multi-beveled metallic spear/spade tail tip fin with raised central spine,
- * twin barbed side flukes, and accent brass collar (extending rearward toward -Z).
- */
 export function createTailBladeTip(materials) {
   const tipGroup = new THREE.Group();
   tipGroup.name = 'tailBladeTip';
 
-  const collarGeom = new THREE.CylinderGeometry(0.034, 0.038, 0.045, 12);
+  const collarGeom = new THREE.CylinderGeometry(0.034, 0.038, 0.045, 10);
   collarGeom.rotateX(Math.PI * 0.5);
-  const collar = setShadowFlags(new THREE.Mesh(collarGeom, materials.accentTrim));
-  collar.position.z = -0.018;
-  tipGroup.add(collar);
+  collarGeom.translate(0, 0, -0.018);
+  const spineGeom = createBeveledPlateGeometry(0.018, 0.022, 0.24, 0.004, 0.004, 0.72);
+  spineGeom.translate(0, 0.014, -0.155);
+  tipGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries([collarGeom, spineGeom]), materials.accentTrim)));
+  collarGeom.dispose();
+  spineGeom.dispose();
 
   const bladeRings = [
     [
@@ -1449,7 +1503,6 @@ export function createTailBladeTip(materials) {
       new THREE.Vector3(0, 0.022, -0.22),
     ],
   ];
-
   const mainBladeGeom = buildLoftedGeometry(bladeRings, {
     closedStart: true,
     closedEnd: true,
@@ -1458,18 +1511,18 @@ export function createTailBladeTip(materials) {
   });
   tipGroup.add(setShadowFlags(new THREE.Mesh(mainBladeGeom, materials.primaryArmor)));
 
-  const spineGeom = createBeveledPlateGeometry(0.018, 0.022, 0.24, 0.004, 0.004, 0.72);
-  const spine = setShadowFlags(new THREE.Mesh(spineGeom, materials.accentTrim));
-  spine.position.set(0, 0.014, -0.155);
-  tipGroup.add(spine);
-
   const flukeGeom = createSpikeGeometry(0.092, 0.016, 0.044);
+  const flukes = [];
   for (const side of [-1, 1]) {
-    const fluke = setShadowFlags(new THREE.Mesh(flukeGeom, materials.clawMetal));
-    fluke.position.set(side * 0.082, 0.0, -0.12);
-    fluke.rotation.set(-Math.PI * 0.5, 0, -side * 0.92);
-    tipGroup.add(fluke);
+    const fg = flukeGeom.clone();
+    fg.rotateZ(-side * 0.92);
+    fg.rotateX(-Math.PI * 0.5);
+    fg.translate(side * 0.082, 0.0, -0.12);
+    flukes.push(fg);
   }
+  flukeGeom.dispose();
+  tipGroup.add(setShadowFlags(new THREE.Mesh(mergeGeometries(flukes), materials.clawMetal)));
+  flukes.forEach((g) => g.dispose());
 
   return tipGroup;
 }

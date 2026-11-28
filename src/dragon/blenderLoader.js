@@ -153,17 +153,18 @@ export async function loadBlenderAttachments(rig, materials, options = {}) {
     failed.push('lower_jaw_spikes.glb');
   }
 
-  // 4. Shoulder pauldrons (left + mirrored right)
+  // 4. Shoulder pauldrons (left + mirrored right on chestSegment)
   try {
     const gltf = await loadOne('shoulder_pauldron.glb');
-    hideFallbackNamed(rig.torsoGroup, 'fallbackShoulderPauldron');
+    const chestParent = rig.torsoSegments?.chestGroup || rig.torsoGroup;
+    hideFallbackNamed(chestParent, 'fallbackShoulderPauldron');
     for (const side of [-1, 1]) {
       const inst = gltf.scene.clone(true);
       inst.name = side > 0 ? 'blenderPauldronLeft' : 'blenderPauldronRight';
       applyMaterialRecursive(inst, materials.primaryArmor);
-      inst.position.set(side * 0.21, 0.055, 0.26);
+      inst.position.set(side * 0.21, 0.055, rig.torsoSegments ? 0.06 : 0.26);
       inst.scale.x = side;
-      rig.torsoGroup?.add(inst);
+      chestParent?.add(inst);
     }
     totalTriangles += countTris(gltf.scene);
     loaded.push('shoulder_pauldron.glb');
@@ -216,16 +217,19 @@ export async function loadBlenderAttachments(rig, materials, options = {}) {
     });
     if (plateGeom && rig.torsoGroup) {
       ensureValidGeometry(plateGeom);
-      const dorsalSpikes = [];
+      const byParent = new Map();
       rig.torsoGroup.traverse((o) => {
-        if (o.name === 'fallbackSpineBlade') dorsalSpikes.push(o);
+        if (o.name === 'fallbackSpineBlade' && o.parent) {
+          if (!byParent.has(o.parent)) byParent.set(o.parent, []);
+          byParent.get(o.parent).push(o);
+        }
       });
-      if (dorsalSpikes.length > 0) {
+      const m = new THREE.Matrix4();
+      for (const [parentObj, dorsalSpikes] of byParent.entries()) {
         const inst = new THREE.InstancedMesh(plateGeom, materials.hornMetal, dorsalSpikes.length);
         inst.name = 'blenderTorsoSpines';
         inst.castShadow = true;
         inst.receiveShadow = true;
-        const m = new THREE.Matrix4();
         dorsalSpikes.forEach((sp, idx) => {
           sp.visible = false;
           sp.updateMatrix();
@@ -233,7 +237,7 @@ export async function loadBlenderAttachments(rig, materials, options = {}) {
           inst.setMatrixAt(idx, m);
         });
         inst.instanceMatrix.needsUpdate = true;
-        rig.torsoGroup.add(inst);
+        parentObj.add(inst);
       }
       totalTriangles += countTris(gltf.scene);
       loaded.push('spine_ridge_plates.glb');

@@ -16,6 +16,7 @@ import { createDragonController } from '../src/dragon/dragonController.js';
 import { QUALITY_MODES, SharpnessShader } from '../src/dragon/renderer.js';
 import { createDragonAudio } from '../src/dragon/audio.js';
 import { loadBlenderAttachments } from '../src/dragon/blenderLoader.js';
+import { DRAGON_STATES, solveTwoBoneLegIK } from '../src/dragon/animStateMachine.js';
 
 const ROOT = process.cwd();
 const results = [];
@@ -420,6 +421,60 @@ await runCheck('8. Phase 1: socket_spec.json, Blender GLBs, Draco decoders, furn
   const res = await loadBlenderAttachments(rig, createDragonMaterials(null));
   assert.ok(Array.isArray(res.loaded), 'blenderLoader safe in Node');
   rig.dispose();
+});
+
+await runCheck('9. Phase 2: animStateMachine states, dt=10 spike NaN guard, 2-bone IK edge reach & neck clamps', () => {
+  const scene = new THREE.Scene();
+  const mats = createDragonMaterials(null);
+  const rig = createDragonRig(mats);
+  scene.add(rig.root);
+  const fx = createBreathEffect(scene);
+  const ctrl = createDragonController(rig, fx, mats);
+
+  // dt = 10.0 spike must clamp safely and never produce NaN
+  ctrl.setKey('KeyW', true);
+  ctrl.setKey('ShiftLeft', true);
+  ctrl.update(10.0);
+  assert.equal(ctrl.state.animState, DRAGON_STATES.SPRINT);
+  assertRigTransformsFinite(rig.root, 'dt-10-spike');
+
+  // Neck yaw & pitch clamping under extreme cursor input
+  ctrl.setLookTarget(50.0, -50.0);
+  for (let i = 0; i < 40; i++) ctrl.update(0.016);
+  const totalNeckYaw = rig.neckJoints.reduce((acc, j) => acc + j.rotation.y, 0);
+  assert.ok(Math.abs(totalNeckYaw) <= THREE.MathUtils.degToRad(80), `Neck yaw exceeded clamp: ${totalNeckYaw}`);
+
+  // Bite & Tail Whip transitions
+  ctrl.triggerAction('bite');
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.animState, DRAGON_STATES.BITE);
+  for (let i = 0; i < 60; i++) ctrl.update(0.016);
+
+  ctrl.triggerAction('tailWhip');
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.animState, DRAGON_STATES.TAIL_WHIP);
+  assertRigTransformsFinite(rig.root, 'bite-and-whip');
+
+  // Breath 3-stage lifecycle
+  ctrl.setPointerBreath(true);
+  ctrl.update(0.016);
+  assert.equal(ctrl.state.breathStage, 'charge');
+  for (let i = 0; i < 25; i++) ctrl.update(0.016);
+  assert.equal(ctrl.state.breathStage, 'stream');
+  ctrl.setPointerBreath(false);
+  for (let i = 0; i < 50; i++) ctrl.update(0.016);
+  assert.ok(ctrl.state.breathStage === 'cooldown' || ctrl.state.breathStage === 'idle');
+
+  // Analytic 2-bone IK edge reach (collapsed and over-extended)
+  const ikMin = solveTwoBoneLegIK(0.3, 0.3, 0.0, 0.001, true);
+  const ikMax = solveTwoBoneLegIK(0.3, 0.3, 5.0, 5.0, false);
+  assert.ok(Number.isFinite(ikMin.upperPitch) && Number.isFinite(ikMin.kneeBend));
+  assert.ok(Number.isFinite(ikMax.upperPitch) && Number.isFinite(ikMax.kneeBend));
+  assert.ok(rig.stats.triangleCount <= 60000, `Dragon procedural tris ${rig.stats.triangleCount} leaves room for ruins <= 85k`);
+
+  fx.dispose();
+  rig.dispose();
+  mats.dispose();
 });
 
 const passed = results.filter((r) => r.ok).length;
