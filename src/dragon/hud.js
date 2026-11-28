@@ -258,8 +258,8 @@ export function createDragonHud(container, config) {
   }
   sOptics.appendChild(lightSeg.seg);
 
-  sOptics.appendChild(slider('Exposure', 0.4, 2.5, 0.01, 1.08, 2, (v) => cb.onOpticsParam && cb.onOpticsParam({ exposure: v })).wrap);
-  sOptics.appendChild(slider('Micro-Sharpness', 0, 1, 0.01, 0.34, 2, (v) => cb.onOpticsParam && cb.onOpticsParam({ sharpness: v })).wrap);
+  sOptics.appendChild(slider('Exposure', 0.4, 2.5, 0.01, 1.05, 2, (v) => cb.onOpticsParam && cb.onOpticsParam({ exposure: v })).wrap);
+  sOptics.appendChild(slider('Micro-Sharpness', 0, 0.22, 0.01, 0.18, 2, (v) => cb.onOpticsParam && cb.onOpticsParam({ sharpness: v })).wrap);
 
   const shortQualityLabel = { auto: 'Auto', ultra: 'Ultra 2x', uhd4k: 'True 4K' };
   const qItems = cb.qualityModes

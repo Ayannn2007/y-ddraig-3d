@@ -547,7 +547,8 @@ export function createDragonController(rig, breathFx, materials, audio, worldEnv
     if (breathFx) {
       const fxActive = animOut.breathStage === 'stream' || animOut.breathStage === 'charge';
       const fxStrength = animOut.breathStage === 'stream' ? 1.0 : animOut.breathStage === 'charge' ? 0.35 : 0;
-      breathFx.update(dt, fxActive, breathOriginWorld, breathDirWorld, fxStrength);
+      const groundFn = worldEnv && typeof worldEnv.getTerrainHeight === 'function' ? worldEnv.getTerrainHeight : null;
+      breathFx.update(dt, fxActive, breathOriginWorld, breathDirWorld, fxStrength, groundFn);
     }
 
     updateFurnaceAndEyes(materials, animOut.heatIntensity, animOut.pupilScale);

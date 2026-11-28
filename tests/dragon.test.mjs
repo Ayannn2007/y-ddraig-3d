@@ -477,6 +477,56 @@ await runCheck('9. Phase 2: animStateMachine states, dt=10 spike NaN guard, 2-bo
   mats.dispose();
 });
 
+await runCheck('10. Phase 3 volumetric flame VFX, ground scorches, terrain deflection & sharpness calibration', () => {
+  const scene = new THREE.Scene();
+  const fx = createBreathEffect(scene);
+  const unevenGround = (x, z) => 0.35 + Math.sin(x * 0.4) * 0.25 + Math.cos(z * 0.4) * 0.15;
+
+  const origin = new THREE.Vector3(0, 1.4, 0);
+  const downwardDir = new THREE.Vector3(0, -0.52, 0.85).normalize();
+
+  for (let i = 0; i < 40; i++) {
+    fx.update(0.03, true, origin, downwardDir, 1.0, unevenGround);
+  }
+
+  assert.ok(fx.plasmaCone.visible, 'Plasma core cone should be visible when breath streams');
+  assert.ok(fx.stats.liveFlames > 0, 'Volumetric flame/ember particles should emit');
+  assert.ok(fx.stats.liveSmoke > 0, 'Dark soot smoke plume should emit');
+  assert.ok(fx.stats.impactHit, 'Downward flame jet should intersect uneven terrain');
+  assert.ok(fx.stats.liveScorches > 0, 'Ground scorch decals should spawn on impact');
+  assert.ok(fx.impactLight.intensity > 0.1, 'Impact bounce PointLight should illuminate terrain');
+
+  // Verify flame particle Y positions stay clamped smoothly above uneven terrain
+  const posAttr = fx.group.getObjectByName('breathParticles').geometry.getAttribute('position');
+  const sizeAttr = fx.group.getObjectByName('breathParticles').geometry.getAttribute('size');
+  for (let i = 0; i < posAttr.count; i++) {
+    if (sizeAttr.getX(i) > 0) {
+      const px = posAttr.getX(i);
+      const py = posAttr.getY(i);
+      const pz = posAttr.getZ(i);
+      const gy = unevenGround(px, pz);
+      assert.ok(py >= gy + 0.04, `Flame particle ${i} clipped beneath terrain: y=${py}, ground=${gy}`);
+    }
+  }
+
+  // Verify adaptive emission multiplier clamps cleanly
+  fx.setEmissionMultiplier(0.45);
+  assert.equal(fx.stats.emissionMultiplier, 0.45);
+  fx.setEmissionMultiplier(0.01);
+  assert.equal(fx.stats.emissionMultiplier, 0.2);
+
+  // Verify sharpness calibration stays <= 0.22
+  assert.ok(SharpnessShader.uniforms.uStrength.value <= 0.22, 'Sharpness default must stay <= 0.22');
+
+  // Verify scorch decals cool and clear cleanly over > 8s idle
+  const heatAttr = fx.scorchMesh.geometry.getAttribute('aHeat');
+  const initialHeat = heatAttr.getX(0);
+  for (let i = 0; i < 40; i++) fx.update(0.05, false, origin, downwardDir, 0, unevenGround);
+  assert.ok(heatAttr.getX(0) < initialHeat, 'Scorch heat must cool over time');
+
+  fx.dispose();
+});
+
 const passed = results.filter((r) => r.ok).length;
 const failed = results.length - passed;
 console.log(`\n[dragon.test] ${passed}/${results.length} checks passed.`);
