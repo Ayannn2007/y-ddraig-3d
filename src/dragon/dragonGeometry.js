@@ -551,10 +551,6 @@ function createEyeAssembly(materials, side) {
   const bezel = setShadowFlags(new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0075, 8, 16), materials.hornMetal));
   eyeGroup.add(bezel);
 
-  const innerRing = setShadowFlags(new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.0024, 6, 16), materials.accentTrim), false, false);
-  innerRing.position.z = 0.005;
-  eyeGroup.add(innerRing);
-
   const upperLid = new THREE.Group();
   upperLid.position.set(0, 0.003, 0.004);
   const lidMesh = setShadowFlags(new THREE.Mesh(new THREE.TorusGeometry(0.029, 0.006, 6, 12, Math.PI * 0.92), materials.primaryArmor));
@@ -664,18 +660,19 @@ export function createSculptedHeadParts(materials) {
   rightBrow.add(setShadowFlags(new THREE.Mesh(browGeom, materials.accentTrim)));
   headGroup.add(rightBrow);
 
-  // Articulated nostril cowlings (for nostril exhale flare)
+  // Articulated nostril cowlings (merged cowl+core per nostril for low draw calls)
   const nostrilCowlingGeom = new THREE.CylinderGeometry(0.007, 0.011, 0.024, 8);
   const nostrilCoreGeom = new THREE.CylinderGeometry(0.004, 0.004, 0.018, 8);
+  nostrilCoreGeom.translate(0, 0.002, 0.004);
+  const mergedNostrilGeom = mergeGeometries([nostrilCowlingGeom, nostrilCoreGeom]);
+  nostrilCowlingGeom.dispose();
+  nostrilCoreGeom.dispose();
   const nostrils = [];
   for (const side of [-1, 1]) {
     const ng = new THREE.Group();
     ng.position.set(side * 0.024, 0.028, 0.344);
     ng.rotation.set(Math.PI * 0.42, 0, -side * 0.32);
-    ng.add(setShadowFlags(new THREE.Mesh(nostrilCowlingGeom, materials.accentTrim)));
-    const core = setShadowFlags(new THREE.Mesh(nostrilCoreGeom, materials.hornMetal));
-    core.position.set(0, 0.002, 0.004);
-    ng.add(core);
+    ng.add(setShadowFlags(new THREE.Mesh(mergedNostrilGeom, materials.hornMetal)));
     headGroup.add(ng);
     nostrils.push(ng);
   }
@@ -1454,16 +1451,18 @@ export function createTalonFootParts(materials, side = 1) {
   knucklePinGeom.dispose();
   clawGeom.dispose();
 
-  const proxMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(toeProxGeoms), materials.scalePlate));
-  const distMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(toeDistGeoms), materials.primaryArmor));
-  const clawMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(toeClawGeoms), materials.clawMetal));
-  const pinMesh = setShadowFlags(new THREE.Mesh(mergeGeometries(toePinGeoms), materials.accentTrim));
+  const proxMesh = setShadowFlags(
+    new THREE.Mesh(mergeGeometries([...toeProxGeoms, ...toeDistGeoms]), materials.scalePlate),
+  );
+  const clawMesh = setShadowFlags(
+    new THREE.Mesh(mergeGeometries([...toeClawGeoms, ...toePinGeoms]), materials.clawMetal),
+  );
   toeProxGeoms.forEach((g) => g.dispose());
   toeDistGeoms.forEach((g) => g.dispose());
   toeClawGeoms.forEach((g) => g.dispose());
   toePinGeoms.forEach((g) => g.dispose());
 
-  toesGroup.add(proxMesh, distMesh, clawMesh, pinMesh);
+  toesGroup.add(proxMesh, clawMesh);
   footGroup.add(toesGroup);
   footGroup.userData.toes = [toesGroup];
   footGroup.userData.toesGroup = toesGroup;
